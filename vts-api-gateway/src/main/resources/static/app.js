@@ -1387,13 +1387,17 @@
         </div>
         <div class="text-[10px] mt-0.5 ${defect ? "text-error" : "text-on-surface-variant"}">${when}${defects.length ? " · " + defects.join(", ") : ""}</div>
         ${it.note ? `<div class="text-[10px] mt-1 text-on-surface-variant italic">“${esc(it.note)}”</div>` : ""}
+        ${it.photoIds && it.photoIds.length ? `<div class="flex flex-wrap gap-1 mt-1">${photoThumbs(it.photoIds)}</div>` : ""}
       </div>`;
     }).join("");
+    hydratePhotos(el);
   }
 
   // ── Görev atama + ETA ─────────────────────────────────────────────────────
   let jobLayer = null, jobs = [], jobTimer = null, selJobLine = null;
-  let jobAssignVehicle = null, jobPendingDest = null, jobPickMarker = null, jobPicking = false;
+  // Yeni görev formu: haritaya her tıklama sıradaki durağı ekler (çok duraklı görev).
+  let jobAssignVehicle = null, jobPicking = false, jobDraftStops = [];
+  const JOB_MAX_STOPS = 20;   // sunucu sınırıyla aynı (JobStopService.MAX_STOPS)
   const JOB_STATUS = {
     ASSIGNED: { label: "Atandı", cls: "bg-amber-500/15 text-amber-400", color: "#f5b43c" },
     EN_ROUTE: { label: "Yolda",  cls: "bg-blue-500/15 text-blue-400",   color: "#6aa8ff" },
@@ -1412,6 +1416,7 @@
     $("jobClose").onclick = () => { panel.classList.add("hidden"); exitJobAssign(); };
     $("jobAssignBtn").onclick = assignJob;
     $("jobCancelBtn").onclick = exitJobAssign;
+    $("jobRecentToggle").onclick = loadRecentDeliveries;
     loadJobs();
     // Koşulsuz 15 sn yenileme: sürücü durum değişikliği (Yolda/Vardı/Tamamlandı) admin
     // görev paneline ve haritaya gecikmeden yansısın (geri bildirim görünürlüğü).
@@ -1460,7 +1465,9 @@
     if (!jobs.length) { el.innerHTML = `<div class="text-label-sm text-on-surface-variant">Aktif görev yok. Bir araç seçip “Görev ata”ya bas.</div>`; return; }
     el.innerHTML = jobs.map(j => {
       const st = JOB_STATUS[j.status] || JOB_STATUS.ASSIGNED;
-      const meta = [esc(j.destLabel || "Hedef")];
+      const meta = [];
+      if ((j.stopCount || 1) > 1) meta.push(`Durak ${Math.min((j.doneCount || 0) + 1, j.stopCount)}/${j.stopCount}`);
+      meta.push(esc(j.destLabel || "Hedef"));
       if (j.remainingKm != null) meta.push(`${j.remainingKm} km`);
       meta.push(j.etaMin != null ? `ETA ~${j.etaMin} dk` : "ETA —");
       return `<div class="bg-white/5 rounded-lg px-3 py-2">
@@ -1485,60 +1492,138 @@
     } catch (_) {}
   };
 
-  // Araç seçiliyken "Görev ata": paneli aç, haritadan hedef seçtir.
+  // Araç seçiliyken "Görev ata": paneli aç, haritadan durakları sırayla seçtir.
   function startJobAssign(vehicleId) {
     const v = vehicles.get(vehicleId); if (!v) return;
-    jobAssignVehicle = vehicleId; jobPendingDest = null;
+    clearDraftStops();
+    jobAssignVehicle = vehicleId;
     closeFloatingPanels("jobPanel");               // Görevler dışındaki köşe panellerini kapat
     $("jobPanel").classList.remove("hidden");
     $("jobForm").classList.remove("hidden");
     $("jobFormPlate").textContent = v.plate;
-    $("jobTitle").value = ""; $("jobDestLabel").value = "";
-    $("jobDestHint").textContent = "Haritada hedefi tıkla…";
-    $("jobAssignBtn").disabled = true;
+    $("jobTitle").value = "";
+    renderDraftStops();
     jobPicking = true;
     map.getContainer().style.cursor = "crosshair";
     map.on("click", onJobPick);
-    toast("Haritada varış noktasını tıkla", "location_on");
+    toast("Haritada durakları sırayla tıkla", "location_on");
+  }
+
+  function stopPin(n, color) {
+    return L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13], html:
+      `<div style="width:26px;height:26px;border-radius:13px;background:${color};color:#002113;font:700 12px/26px Inter,sans-serif;text-align:center;box-shadow:0 1px 4px #000a">${n}</div>` });
   }
 
   function onJobPick(e) {
     if (!jobPicking) return;
-    jobPendingDest = e.latlng;
-    if (jobPickMarker) map.removeLayer(jobPickMarker);
-    jobPickMarker = L.marker(jobPendingDest, {
-      icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 30],
-        html: `<span class="material-symbols-outlined" style="font-size:28px;color:#4edea3;text-shadow:0 1px 3px #000">place</span>` })
-    }).addTo(map);
-    $("jobDestHint").textContent = `Hedef: ${jobPendingDest.lat.toFixed(4)}, ${jobPendingDest.lng.toFixed(4)}`;
-    $("jobAssignBtn").disabled = false;
+    if (jobDraftStops.length >= JOB_MAX_STOPS) { toast(`En fazla ${JOB_MAX_STOPS} durak`, "error"); return; }
+    const marker = L.marker(e.latlng, { icon: stopPin(jobDraftStops.length + 1, "#4edea3") }).addTo(map);
+    jobDraftStops.push({ lat: e.latlng.lat, lon: e.latlng.lng, label: "", marker });
+    renderDraftStops();
+  }
+
+  function renderDraftStops() {
+    const el = $("jobStopDraft");
+    el.innerHTML = jobDraftStops.map((s, i) => `<div class="flex items-center gap-2">
+        <span class="shrink-0 w-5 h-5 rounded-full bg-primary text-on-primary text-[10px] font-bold flex items-center justify-center">${i + 1}</span>
+        <input data-stop="${i}" value="${esc(s.label)}" placeholder="Durak adı (opsiyonel)" maxlength="120" class="flex-1 min-w-0 bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-1 text-label-sm text-on-surface focus:outline-none focus:border-primary">
+        <button data-rm="${i}" class="shrink-0 text-on-surface-variant hover:text-error" title="Durağı kaldır"><span class="material-symbols-outlined text-body-md">close</span></button>
+      </div>`).join("");
+    el.querySelectorAll("input[data-stop]").forEach(inp => {
+      inp.oninput = () => { jobDraftStops[+inp.dataset.stop].label = inp.value; };
+    });
+    el.querySelectorAll("button[data-rm]").forEach(b => {
+      b.onclick = () => {
+        const [rm] = jobDraftStops.splice(+b.dataset.rm, 1);
+        map.removeLayer(rm.marker);
+        jobDraftStops.forEach((s, i) => s.marker.setIcon(stopPin(i + 1, "#4edea3")));   // numaraları yeniden sırala
+        renderDraftStops();
+      };
+    });
+    const n = jobDraftStops.length;
+    $("jobDestHint").textContent = n ? `${n} durak · sıradaki durak için haritaya tıkla` : "Haritada ilk durağı tıkla…";
+    $("jobAssignBtn").disabled = n === 0;
+  }
+
+  function clearDraftStops() {
+    jobDraftStops.forEach(s => map.removeLayer(s.marker));
+    jobDraftStops = [];
   }
 
   function exitJobAssign() {
-    jobPicking = false; jobAssignVehicle = null; jobPendingDest = null;
+    jobPicking = false; jobAssignVehicle = null;
     map.getContainer().style.cursor = "";
     map.off("click", onJobPick);
-    if (jobPickMarker) { map.removeLayer(jobPickMarker); jobPickMarker = null; }
+    clearDraftStops();
     const f = $("jobForm"); if (f) f.classList.add("hidden");
   }
 
   async function assignJob() {
     const title = ($("jobTitle").value || "").trim();
-    if (jobAssignVehicle == null || !jobPendingDest || !title) { toast("Görev adı ve haritada hedef gerekli", "error"); return; }
+    if (jobAssignVehicle == null || !jobDraftStops.length || !title) { toast("Görev adı ve en az bir durak gerekli", "error"); return; }
     try {
       const r = await fetch("/api/v1/jobs", {
         method: "POST", headers: { ...auth(), "Content-Type": "application/json" },
         body: JSON.stringify({
           vehicleId: jobAssignVehicle, title,
-          destLabel: ($("jobDestLabel").value || "").trim() || null,
-          destLat: jobPendingDest.lat, destLon: jobPendingDest.lng
+          stops: jobDraftStops.map(s => ({ label: s.label.trim() || null, lat: s.lat, lon: s.lon }))
         })
       });
       if (!r.ok) { toast("Görev atanamadı", "error"); return; }
-      toast(`“${title}” görevi atandı`, "assignment_turned_in");
+      const n = jobDraftStops.length;
+      toast(`“${title}” görevi atandı (${n} durak)`, "assignment_turned_in");
       exitJobAssign();
       loadJobs();
     } catch (_) { toast("Bağlantı hatası", "error"); }
+  }
+
+  // ── Sürücü fotoğrafları (arıza + teslimat kanıtı + imza) ──────────────────
+  // <img> Authorization başlığı gönderemez: fotoğrafı yetkili fetch ile alıp blob URL'e
+  // çeviririz (önbellekli). Render sonrası [data-photo] olan img'ler doldurulur.
+  const photoUrls = new Map();
+  function photoThumbs(ids, size = 40) {
+    return (ids || []).map(id => `<img data-photo="${Number(id)}" alt="Fotoğraf" title="Büyütmek için tıkla"
+      class="rounded-md object-cover bg-white/5 cursor-zoom-in" style="width:${size}px;height:${size}px">`).join("");
+  }
+  async function hydratePhotos(root) {
+    for (const img of root.querySelectorAll("img[data-photo]")) {
+      const id = img.dataset.photo;
+      img.onclick = () => { const u = photoUrls.get(id); if (u) window.open(u, "_blank", "noopener"); };
+      if (photoUrls.has(id)) { img.src = photoUrls.get(id); continue; }
+      try {
+        const r = await fetch(`/api/v1/photos/${id}`, { headers: auth() });
+        if (!r.ok) continue;
+        const url = URL.createObjectURL(await r.blob());
+        photoUrls.set(id, url);
+        img.src = url;
+      } catch (_) { /* tek fotoğraf yüklenemezse diğerleri devam eder */ }
+    }
+  }
+
+  // Son tamamlanan görevler: durak durak teslim alan, not, fotoğraf ve imza.
+  async function loadRecentDeliveries() {
+    const el = $("jobRecent"), btn = $("jobRecentToggle");
+    if (!el.classList.contains("hidden")) { el.classList.add("hidden"); btn.textContent = "Son teslimatları göster"; return; }
+    el.classList.remove("hidden"); btn.textContent = "Son teslimatları gizle";
+    el.innerHTML = `<div class="text-label-sm text-on-surface-variant">Yükleniyor…</div>`;
+    try {
+      const r = await fetch("/api/v1/jobs/recent", { headers: auth() });
+      if (!r.ok) { el.innerHTML = `<div class="text-label-sm text-on-surface-variant">Yüklenemedi.</div>`; return; }
+      const list = await r.json();
+      if (!list.length) { el.innerHTML = `<div class="text-label-sm text-on-surface-variant">Tamamlanan görev yok.</div>`; return; }
+      el.innerHTML = list.map(j => `<div class="bg-white/5 rounded-lg px-3 py-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-body-md font-bold text-on-surface truncate">${esc(j.plate)} · ${esc(j.title)}</span>
+          <span class="shrink-0 text-[10px] text-on-surface-variant">${j.completedAt ? relTime(j.completedAt) : ""}</span>
+        </div>
+        ${j.stops.map(s => `<div class="mt-2 pl-2 border-l border-white/10">
+          <div class="text-[11px] text-on-surface">${s.seq}. ${esc(s.label || "Durak")}${s.recipient ? ` · <b>${esc(s.recipient)}</b>` : ""}</div>
+          ${s.note ? `<div class="text-[10px] text-on-surface-variant italic">“${esc(s.note)}”</div>` : ""}
+          ${(s.photoIds.length || s.signatureId) ? `<div class="flex flex-wrap gap-1 mt-1">${photoThumbs(s.photoIds)}${s.signatureId ? photoThumbs([s.signatureId]).replace('class="', 'class="bg-white ') : ""}</div>` : ""}
+        </div>`).join("")}
+      </div>`).join("");
+      hydratePhotos(el);
+    } catch (_) { el.innerHTML = `<div class="text-label-sm text-on-surface-variant">Bağlantı hatası.</div>`; }
   }
 
   // ── Bakım takibi ──────────────────────────────────────────────────────────

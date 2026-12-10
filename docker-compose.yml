@@ -235,6 +235,7 @@ services:
       - ./vts-api-gateway/src/main/resources/static:/app/static:ro
       - ./vts-api-gateway/src/main/resources/db/migration:/app/db/migration:ro
       - audio-data:/data/audio   # sesli mesaj dosyalari (1 hafta retention ile temizlenir)
+      - photo-data:/data/photos  # surucu fotograflari/imzalar (90 gun retention ile temizlenir)
     restart: unless-stopped
 
   ingestion-service:
@@ -310,3 +311,4 @@ volumes:
   prometheus-data:
   grafana-data:
   audio-data:
+  photo-data:

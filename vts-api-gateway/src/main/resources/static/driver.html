@@ -314,6 +314,7 @@
     .mtnBadge.PENDING { background: rgba(255, 159, 10, .16); color: var(--orange); }
     .mtnBadge.IN_PROGRESS { background: rgba(100, 160, 255, .16); color: rgb(100, 160, 255); }
     .mtnBadge.DONE { background: rgba(48, 209, 88, .15); color: var(--green); }
+    .mtnBadge.CANCELLED { background: var(--fill-2); color: var(--label-2); }
     /* iOS segment kontrolü */
     .mtnActions { display: flex; gap: 2px; margin-top: 12px; padding: 2px; border-radius: 10px; background: var(--fill-2); }
     .mtnActions button { flex: 1; min-height: 34px; margin: 0; padding: 7px 0; font-size: 13px; font-weight: 500; border-radius: 8px;
@@ -432,6 +433,26 @@
     .grade-A { --g: 48, 209, 88; } .grade-B { --g: 100, 210, 255; } .grade-C { --g: 255, 159, 10; } .grade-D { --g: 255, 69, 58; }
     .scoreCard[class*="grade-"] .fg { stroke: rgb(var(--g)); }
     .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quick button.wide { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 12px; }
+    /* Görev durakları: tamamlanan / şu anki / bekleyen */
+    .stopRail { display: flex; gap: 4px; margin-top: 10px; }
+    .stopRail:empty { display: none; }
+    .stopRail i { flex: 1; height: 4px; border-radius: 2px; background: var(--fill); }
+    .stopRail i.done { background: rgb(var(--accent-rgb)); }
+    .stopRail i.cur { background: rgba(var(--accent-rgb), .45); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .6); }
+    /* Fotoğraf kutusu (araç kontrolü + teslimat kanıtı) */
+    .photoTray { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+    .photoTray:empty { display: none; }
+    .photoTray .th { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--fill-2); }
+    .photoTray .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .photoTray .th button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0;
+      border-radius: 12px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 14px; line-height: 24px; box-shadow: none; }
+    button.addPhoto { margin-top: 12px; }
+    .sheet .field { display: block; margin-top: 12px; text-align: left; }
+    .sheet .field > span { display: block; font-size: 13px; color: var(--label-2); margin: 0 0 6px 4px; }
+    .sigPad { display: block; width: 100%; height: 150px; border-radius: 14px; background: #fff; touch-action: none; }
+    .sigBar { display: flex; justify-content: space-between; align-items: center; margin: 6px 4px 0; font-size: 13px; color: var(--label-2); }
+    .sigBar button { width: auto; min-height: 0; margin: 0; padding: 4px 8px; background: none; box-shadow: none; color: rgb(var(--accent-rgb)); font-size: 13px; }
     .quick button { margin: 0; min-height: 0; padding: 14px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
       border-radius: 18px; background: var(--surface); color: var(--label); font-size: 15px; text-align: left;
       box-shadow: inset 0 0 0 .5px var(--rim); }
@@ -587,11 +608,12 @@
                 <span id="jobCardBadge" class="mtnBadge PENDING">—</span>
               </div>
               <div class="sub" id="jobCardSub">—</div>
+              <div class="stopRail" id="jobStops"></div>
               <a id="jobNavBtn" class="navLink" href="#" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="M21.71 11.29l-9-9a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42zM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/></svg>Yol tarifi</a>
               <div class="mtnActions">
                 <button data-jst="EN_ROUTE">Yola çıktım</button>
                 <button data-jst="ARRIVED">Vardım</button>
-                <button data-jst="DONE">Tamamla</button>
+                <button data-jst="POD">Teslim et</button>
               </div>
             </div>
 
@@ -635,6 +657,7 @@
             <div class="quick">
               <button id="shareBtn" style="--q:100,160,255"><span class="qi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z"/></svg></span><span>Konumu paylaş<br><small>24 saatlik canlı link</small></span></button>
               <button id="fuelBtn" style="--q:255,159,10"><span class="qi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.77 7.23l.01-.01-3.72-3.72L15 4.56l2.11 2.11A2.5 2.5 0 0 0 17.5 11.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-2 0V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16h10v-7.5h1.5v5a2.5 2.5 0 0 0 5 0V9c0-.69-.28-1.32-.73-1.77zM12 10H6V5h6v5z"/></svg></span><span>Akaryakıt<br><small>En yakın istasyonlar</small></span></button>
+              <button id="histBtn" class="wide" style="--q:48,209,88"><span class="qi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg></span><span>Görev geçmişi<br><small>Tamamlanan teslimatlar</small></span></button>
             </div>
           </div>
           <p class="note" style="margin-top:14px;color:var(--label-3)">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
@@ -656,6 +679,8 @@
               <div class="card" style="padding:4px 16px 16px">
                 <div id="inspList"></div>
                 <input id="inspNote" placeholder="Not (opsiyonel — kusur açıklaması)" maxlength="500">
+                <div class="photoTray" id="inspPhotos"></div>
+                <button id="inspAddPhoto" class="tinted addPhoto">Arıza fotoğrafı ekle</button>
                 <button id="inspSubmit">Kontrolü gönder</button>
                 <div id="inspResult" class="note" style="text-align:left;margin-top:8px"></div>
               </div>
@@ -687,6 +712,7 @@
       </nav>
     </section>
   </div>
+  <input type="file" id="photoPick" accept="image/*" capture="environment" hidden>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/driver.js"></script>
 </body>

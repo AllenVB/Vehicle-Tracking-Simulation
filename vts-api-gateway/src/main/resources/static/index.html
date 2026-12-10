@@ -421,12 +421,17 @@
   <div id="jobForm" class="hidden border-t border-white/10 pt-3 space-y-2">
     <p class="text-[10px] text-on-surface-variant uppercase tracking-wide">Yeni görev · <b id="jobFormPlate" class="text-on-surface"></b></p>
     <input id="jobTitle" placeholder="Görev adı (ör. Kadıköy teslimat)" maxlength="120" class="w-full bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-body-md text-on-surface focus:outline-none focus:border-primary">
-    <input id="jobDestLabel" placeholder="Hedef adı (opsiyonel)" maxlength="120" class="w-full bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-body-md text-on-surface focus:outline-none focus:border-primary">
-    <p id="jobDestHint" class="text-[11px] text-primary">Haritada hedefi tıkla…</p>
+    <div id="jobStopDraft" class="space-y-1.5"></div>
+    <p id="jobDestHint" class="text-[11px] text-primary">Haritada ilk durağı tıkla…</p>
     <div class="flex gap-2">
       <button id="jobAssignBtn" class="flex-1 py-2 bg-primary text-on-primary rounded-xl font-bold text-label-sm hover:brightness-110 active:scale-95 disabled:opacity-40" disabled>Ata</button>
       <button id="jobCancelBtn" class="py-2 px-3 bg-white/5 border border-white/10 rounded-xl text-label-sm text-on-surface-variant active:scale-95">Vazgeç</button>
     </div>
+  </div>
+  <!-- Teslimat kanıtı: son tamamlanan görevler (alıcı, not, fotoğraf, imza) -->
+  <div class="border-t border-white/10 pt-3 mt-3">
+    <button id="jobRecentToggle" class="text-label-sm text-primary hover:underline">Son teslimatları göster</button>
+    <div id="jobRecent" class="hidden space-y-2 mt-2"></div>
   </div>
 </div>
 

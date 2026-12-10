@@ -1,11 +1,13 @@
 package com.fleet.vts.gateway.track;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fleet.vts.gateway.web.PhotoService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -14,6 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -27,8 +30,9 @@ class DriverInspectionControllerTest {
 
     private final DriverSessionService sessions = mock(DriverSessionService.class);
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PhotoService photos = mock(PhotoService.class);
     private final DriverInspectionController controller =
-            new DriverInspectionController(sessions, jdbc, new ObjectMapper());
+            new DriverInspectionController(sessions, jdbc, new ObjectMapper(), photos);
 
     private void signedIn() {
         when(sessions.identify(anyString())).thenReturn(Optional.of(new DriverSessionService.Identity(5L, "dev")));
@@ -94,5 +98,21 @@ class DriverInspectionControllerTest {
 
         assertThat(res.getStatusCode().value()).isEqualTo(201);
         assertThat((Map<String, Object>) res.getBody()).containsEntry("overall", "DEFECT");
+    }
+
+    @Test
+    void shouldAttachUploadedPhotosToTheNewInspectionOfOwnVehicle() {
+        signedIn();
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(), any(), any(), any(), any()))
+                .thenReturn(77L);   // INSERT ... RETURNING id
+        List<Long> photoIds = List.of(3L, 4L);
+        when(photos.attachToInspection(photoIds, 5L, 77L)).thenReturn(2);
+
+        ResponseEntity<?> res = controller.submit(new DriverInspectionController.InspectionRequest(
+                items("tires", "defect"), "lastik kesik", photoIds), "tok");
+
+        assertThat(res.getStatusCode().value()).isEqualTo(201);
+        assertThat((Map<String, Object>) res.getBody()).containsEntry("photos", 2);
+        verify(photos).attachToInspection(photoIds, 5L, 77L);   // araç = oturumdaki araç
     }
 }

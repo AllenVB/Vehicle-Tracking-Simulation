@@ -26,9 +26,11 @@ public class InspectionController {
     private static final int MAX_ROWS = 50;
 
     private final JdbcTemplate jdbc;
+    private final PhotoService photos;
 
-    public InspectionController(JdbcTemplate jdbc) {
+    public InspectionController(JdbcTemplate jdbc, PhotoService photos) {
         this.jdbc = jdbc;
+        this.photos = photos;
     }
 
     /** Son kontroller; {@code defectsOnly=true} ile yalnızca kusurlu olanlar. */
@@ -56,6 +58,8 @@ public class InspectionController {
                     m.put("note", rs.getString("note"));
                     return m;
                 }, tenant);
+        Map<Long, List<Long>> media = photos.idsByInspection(rows.stream().map(r -> (Long) r.get("id")).toList());
+        rows.forEach(r -> r.put("photoIds", media.getOrDefault((Long) r.get("id"), List.of())));
         return new ArrayList<>(rows);
     }
 }

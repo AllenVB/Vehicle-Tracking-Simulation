@@ -1283,7 +1283,10 @@
     if (jobTimer) clearInterval(jobTimer);
     var card = $("jobCard");
     if (card) card.querySelectorAll(".mtnActions button").forEach(function (b) {
-      b.onclick = function () { setJobStatus(b.getAttribute("data-jst"), b); };
+      b.onclick = function () {
+        var st = b.getAttribute("data-jst");
+        if (st === "POD") openPodSheet(); else setJobStatus(st, b);
+      };
     });
     pollJob();
     jobTimer = setInterval(pollJob, JOB_POLL_MS);
@@ -1309,15 +1312,25 @@
     badge.className = "mtnBadge " + (JOB_BADGE[curJob.status] || "PENDING");
     badge.textContent = JOB_LABEL[curJob.status] || curJob.status;
     var bits = [];
+    var total = curJob.stopCount || 1;
+    if (total > 1 && curJob.status !== "DONE") bits.push("Durak " + Math.min((curJob.doneCount || 0) + 1, total) + "/" + total);
     if (curJob.destLabel) bits.push(curJob.destLabel);
     if (curJob.remainingKm != null) bits.push(curJob.remainingKm + " km");
     if (curJob.etaMin != null) bits.push("~" + curJob.etaMin + " dk");
     $("jobCardSub").textContent = bits.join(" · ") || "Hedefe git";
     $("jobNavBtn").href = "https://www.google.com/maps/dir/?api=1&destination=" + curJob.destLat + "," + curJob.destLon;
-    // Aksiyon butonları: aktif durumu vurgula, hepsini tekrar etkinleştir (kart kaybolmaz).
+    // Durak şeridi: tamamlanan / şu anki / bekleyen (tek duraklı görevde gizli).
+    var rail = $("jobStops"), stops = curJob.stops || [];
+    rail.innerHTML = stops.length > 1 ? stops.map(function (st) {
+      var cls = st.status === "DONE" || curJob.status === "DONE" ? "done" : (st.stopId === curJob.currentStopId ? "cur" : "");
+      return '<i class="' + cls + '" title="' + esc(st.label || ("Durak " + st.seq)) + '"></i>';
+    }).join("") : "";
+    // Aksiyon butonları: aktif durumu vurgula; görev bittiyse kilitle (kart "Tamamlandı" kalır).
+    var finished = curJob.status === "DONE";
     card.querySelectorAll(".mtnActions button").forEach(function (b) {
-      b.disabled = false;
-      b.classList.toggle("on", b.getAttribute("data-jst") === curJob.status);
+      var st = b.getAttribute("data-jst");
+      b.disabled = finished;
+      b.classList.toggle("on", st === curJob.status || (st === "POD" && finished));
     });
     updateMapJob();   // harita sekmesindeki hedef işareti + çizgiyi güncelle
   }
@@ -1335,17 +1348,28 @@
         if (navigator.vibrate) navigator.vibrate(40);
         curJob.status = status;   // iyimser: kart kaybolmadan yeni durumu göster
         renderJob();
-        // DONE: kart "Tamamlandı" olarak kalır; hemen poll etme (poll boş döner, kart yok olurdu).
-        // EN_ROUTE/ARRIVED: poll ile ETA'yı tazele.
-        if (status !== "DONE") pollJob();
+        pollJob();                // ETA + durak durumunu tazele
       })
-      .catch(function () { if (btn) btn.disabled = false; });
+      .catch(function () { if (btn) btn.disabled = false; toast("Gönderilemedi, tekrar dene"); });
+  }
+
+  // Durak teslim edildi (POD sonrası): son duraksa kart "Tamamlandı" kalır; hemen poll etme
+  // (poll boş döner, kart yok olurdu). Değilse sıradaki durağı sunucudan al.
+  function onStopCompleted(res) {
+    if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+    if (res && res.status === "DONE") {
+      curJob.status = "DONE"; curJob.doneCount = curJob.stopCount;
+      renderJob(); toast("Görev tamamlandı");
+    } else {
+      toast("Teslim edildi · sıradaki durağa geç");
+      pollJob();
+    }
   }
 
   // ── Sefer öncesi araç kontrolü (DVIR) ─────────────────────────────────────
   var INSP_ITEMS = [["tires", "Lastikler"], ["brakes", "Frenler"], ["lights", "Far & sinyaller"],
     ["fluids", "Sıvı seviyeleri"], ["body", "Kaporta & hasar"], ["horn", "Korna & aynalar"]];
-  var inspState = {}, inspBuilt = false;
+  var inspState = {}, inspBuilt = false, inspTray = null;
 
   function buildInspection() {
     if (inspBuilt) return;
@@ -1366,24 +1390,33 @@
       row.appendChild(nm); row.appendChild(btns); box.appendChild(row);
     });
     var btn = $("inspSubmit"); if (btn) btn.onclick = submitInspection;
+    inspTray = photoTray($("inspPhotos"));
+    $("inspAddPhoto").onclick = function () { inspTray.pick(); };
   }
 
   function submitInspection() {
     if (!session) return;
     var btn = $("inspSubmit"), res = $("inspResult");
     btn.disabled = true;
-    fetch("/api/v1/track/inspection", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Device-Session": session.sessionToken },
-      body: JSON.stringify({ items: inspState, note: ($("inspNote").value || "").trim() })
-    })
+    res.style.color = "var(--label-2)";
+    res.textContent = inspTray && inspTray.count() ? "Fotoğraflar yükleniyor…" : "";
+    (inspTray ? inspTray.upload("PHOTO") : Promise.resolve([]))
+      .then(function (photoIds) {
+        return fetch("/api/v1/track/inspection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Device-Session": session.sessionToken },
+          body: JSON.stringify({ items: inspState, note: ($("inspNote").value || "").trim(), photoIds: photoIds })
+        });
+      })
       .then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (d) {
         if (navigator.vibrate) navigator.vibrate(60);
         res.style.color = d.overall === "DEFECT" ? "var(--danger)" : "var(--teal)";
         res.textContent = d.overall === "DEFECT"
           ? "Kusur bildirildi — merkez bilgilendirildi." : "Kontrol tamam — araç uygun. Teşekkürler.";
+        if (d.photos) res.textContent += " (" + d.photos + " fotoğraf)";
         $("inspNote").value = "";
+        if (inspTray) inspTray.clear();
       })
       .catch(function () { res.style.color = "var(--danger)"; res.textContent = "Gönderilemedi, tekrar dene."; })
       .then(function () { btn.disabled = false; });
@@ -1678,6 +1711,186 @@
 
   $("bioBtn").onclick = bioLogin;
   $("bioOff").onclick = function () { disableBio(); toast("Hızlı giriş kapatıldı"); };
+
+  // ── Faz 2: fotoğraf, teslimat kanıtı (POD), görev geçmişi ─────────────────
+  // Fotoğraflar telefonda küçültülüp (≤1600 px JPEG) tek tek yüklenir; sunucu photoId döner ve
+  // kayıt (kontrol / durak) gönderilirken bu id'lerle bağlanır. İçerik türünü sunucu baytlardan
+  // doğrular; istemci yalnızca kolaylık için küçültür.
+  var PHOTO_MAX_PX = 1600, PHOTO_QUALITY = 0.8, PHOTO_MAX_PER_TRAY = 5;   // + imza = sunucu sınırı (6)
+  var pickResolver = null;
+
+  function pickPhotoFile() {
+    var inp = $("photoPick");
+    return new Promise(function (resolve) {
+      pickResolver = resolve;
+      inp.value = "";
+      inp.click();
+    });
+  }
+  $("photoPick").addEventListener("change", function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (pickResolver) { pickResolver(f || null); pickResolver = null; }
+  });
+
+  // Görüntüyü en uzun kenarı PHOTO_MAX_PX olacak şekilde küçültüp JPEG Blob'a çevirir.
+  function shrinkImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, PHOTO_MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { b ? resolve(b) : reject(new Error("encode")); }, "image/jpeg", PHOTO_QUALITY);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("decode")); };
+      img.src = url;
+    });
+  }
+
+  function uploadPhoto(blob, kind) {
+    var fd = new FormData();
+    fd.append("file", blob, kind === "SIGNATURE" ? "signature.png" : "photo.jpg");
+    fd.append("kind", kind);
+    return fetch("/api/v1/track/photos", { method: "POST", headers: { "X-Device-Session": session.sessionToken }, body: fd })
+      .then(function (r) {
+        if (r.status === 401) { sessionLost(); throw new Error("session"); }
+        if (r.status === 429) throw new Error("Çok fazla fotoğraf yüklendi, biraz sonra tekrar dene.");
+        if (!r.ok) throw new Error("Fotoğraf yüklenemedi.");
+        return r.json();
+      })
+      .then(function (d) { return d.photoId; });
+  }
+
+  // Küçük resim kutusu: seç → önizle → kaldır; upload() sırayla yükleyip id'leri döner.
+  function photoTray(box) {
+    var items = [];
+    function render() {
+      box.innerHTML = "";
+      items.forEach(function (it, i) {
+        var th = document.createElement("div"); th.className = "th";
+        var im = document.createElement("img"); im.src = it.url; im.alt = "Fotoğraf " + (i + 1);
+        var rm = document.createElement("button"); rm.type = "button"; rm.textContent = "×"; rm.setAttribute("aria-label", "Fotoğrafı kaldır");
+        rm.onclick = function () { URL.revokeObjectURL(it.url); items.splice(i, 1); render(); };
+        th.appendChild(im); th.appendChild(rm); box.appendChild(th);
+      });
+    }
+    return {
+      count: function () { return items.length; },
+      pick: function () {
+        if (items.length >= PHOTO_MAX_PER_TRAY) { toast("En fazla " + PHOTO_MAX_PER_TRAY + " fotoğraf"); return; }
+        pickPhotoFile().then(function (f) {
+          if (!f) return;
+          return shrinkImage(f).then(function (b) { items.push({ blob: b, url: URL.createObjectURL(b) }); render(); });
+        }).catch(function () { toast("Fotoğraf açılamadı"); });
+      },
+      upload: function (kind) {
+        var ids = [];
+        return items.reduce(function (p, it) {
+          return p.then(function () { return uploadPhoto(it.blob, kind).then(function (id) { ids.push(id); }); });
+        }, Promise.resolve()).then(function () { return ids; });
+      },
+      clear: function () { items.forEach(function (it) { URL.revokeObjectURL(it.url); }); items = []; render(); }
+    };
+  }
+
+  // İmza alanı: parmakla çizim; signed() boş mu söyler, toBlob() PNG verir.
+  function signaturePad(canvas) {
+    var ctx, drawing = false, signed = false, last = null;
+    function fit() {
+      var r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
+      ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#111";
+    }
+    function pt(e) { var r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    canvas.addEventListener("pointerdown", function (e) {
+      drawing = true; last = pt(e); canvas.setPointerCapture(e.pointerId);
+      ctx.beginPath(); ctx.arc(last.x, last.y, 1.2, 0, Math.PI * 2); ctx.fillStyle = "#111"; ctx.fill();
+      signed = true;
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!drawing) return;
+      var p = pt(e);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      last = p;
+    });
+    ["pointerup", "pointercancel"].forEach(function (t) { canvas.addEventListener(t, function () { drawing = false; }); });
+    fit();
+    return {
+      signed: function () { return signed; },
+      clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); signed = false; },
+      toBlob: function () { return new Promise(function (res) { canvas.toBlob(res, "image/png"); }); }
+    };
+  }
+
+  // Teslimat kanıtı: alıcı adı, not, fotoğraf(lar) ve imza — hepsi opsiyonel; şu anki durağı kapatır.
+  function openPodSheet() {
+    if (!curJob || !curJob.currentStopId || curJob.status === "DONE") return;
+    var total = curJob.stopCount || 1, n = Math.min((curJob.doneCount || 0) + 1, total);
+    var sh = openSheet(
+      "<h3>Teslimat kanıtı</h3>"
+      + "<p>" + esc(curJob.destLabel || "Durak") + (total > 1 ? " · Durak " + n + "/" + total : "") + "</p>"
+      + '<label class="field"><span>Teslim alan</span><input id="podRecipient" maxlength="120" placeholder="Ad Soyad (opsiyonel)" autocomplete="off"></label>'
+      + '<label class="field"><span>Not</span><input id="podNote" maxlength="500" placeholder="Örn. kapıya bırakıldı (opsiyonel)"></label>'
+      + '<div class="field"><span>Fotoğraf</span><div class="photoTray" id="podPhotos"></div>'
+      + '<button type="button" class="tinted addPhoto" id="podAddPhoto" style="margin-top:0">Fotoğraf çek</button></div>'
+      + '<div class="field"><span>İmza</span><canvas class="sigPad" id="podSig"></canvas>'
+      + '<div class="sigBar"><span>Parmağınla imzala</span><button type="button" id="podSigClear">Temizle</button></div></div>'
+      + '<div class="sheetActions"><button id="podSubmit">Teslim et</button>'
+      + '<button class="ghost" data-close>Vazgeç</button></div>'
+      + '<div class="note" id="podErr" style="color:var(--red);margin-top:8px"></div>');
+    var q = function (sel) { return sh.el.querySelector(sel); };
+    var tray = photoTray(q("#podPhotos"));
+    var pad = signaturePad(q("#podSig"));
+    q("#podAddPhoto").onclick = function () { tray.pick(); };
+    q("#podSigClear").onclick = function () { pad.clear(); };
+    var jobId = curJob.jobId, stopId = curJob.currentStopId;
+    q("#podSubmit").onclick = function () {
+      var btn = this; btn.disabled = true; btn.textContent = "Gönderiliyor…"; q("#podErr").textContent = "";
+      tray.upload("PHOTO")
+        .then(function (ids) {
+          if (!pad.signed()) return ids;
+          return pad.toBlob().then(function (b) { return uploadPhoto(b, "SIGNATURE"); })
+            .then(function (sid) { return ids.concat([sid]); });
+        })
+        .then(function (ids) {
+          return fetch("/api/v1/track/job/" + jobId + "/stops/" + stopId + "/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Device-Session": session.sessionToken },
+            body: JSON.stringify({ recipient: q("#podRecipient").value, note: q("#podNote").value, photoIds: ids })
+          });
+        })
+        .then(function (r) {
+          if (r.status === 409 || r.status === 404) { sh.close(); toast("Görev güncellendi"); pollJob(); return null; }
+          if (!r.ok) throw new Error("Teslim gönderilemedi.");
+          return r.json();
+        })
+        .then(function (d) { if (!d) return; tray.clear(); sh.close(); onStopCompleted(d); })
+        .catch(function (e) {
+          btn.disabled = false; btn.textContent = "Teslim et";
+          q("#podErr").textContent = (e && e.message && e.message !== "session") ? e.message : "Gönderilemedi, tekrar dene.";
+        });
+    };
+  }
+
+  function openJobHistory() {
+    trackFetch("/api/v1/track/jobs/history").then(function (list) {
+      if (!list) { toast("Geçmiş alınamadı"); return; }
+      var body = list.length ? '<div class="listGroup">' + list.map(function (j) {
+        var when = j.completedAt ? new Date(j.completedAt).toLocaleString("tr-TR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+        var ok = j.status === "DONE";
+        return '<div class="li"><div class="main"><b>' + esc(j.title || "Görev") + "</b>"
+          + "<small>" + esc(when) + " · " + j.doneCount + "/" + j.stopCount + " durak</small></div>"
+          + '<span class="mtnBadge ' + (ok ? "DONE" : "CANCELLED") + '">' + (ok ? "Tamamlandı" : "İptal") + "</span></div>";
+      }).join("") + "</div>" : '<p>Henüz tamamlanan görev yok.</p>';
+      openSheet("<h3>Görev geçmişi</h3><p>Son " + list.length + " görev</p>" + body
+        + '<div class="sheetActions"><button class="ghost" data-close>Kapat</button></div>');
+    }).catch(function () { toast("Geçmiş alınamadı"); });
+  }
+  $("histBtn").onclick = openJobHistory;
 
   // ── PWA service worker ────────────────────────────────────────────────────
   if ("serviceWorker" in navigator) {

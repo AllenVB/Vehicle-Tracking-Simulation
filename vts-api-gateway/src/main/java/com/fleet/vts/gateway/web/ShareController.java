@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -123,24 +124,29 @@ public class ShareController {
      * müşteri "araç nereye gidiyor, yaklaşık ne zaman varır" bilgisini görür.
      */
     private void appendActiveJob(Map<String, Object> resp, long vehicleId) {
-        Map<String, Object> job;
-        try {
-            job = jdbc.queryForMap("""
-                    SELECT title, dest_label, dest_lat, dest_lon, status
-                    FROM dispatch_job
-                    WHERE vehicle_id = ? AND status IN ('ASSIGNED', 'EN_ROUTE', 'ARRIVED')
-                    ORDER BY created_at DESC
-                    LIMIT 1
-                    """, vehicleId);
-        } catch (Exception e) {
+        // Hedef = görevin şu anki (teslim edilmemiş ilk) durağı: müşteri sıradaki teslimatı görür.
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT j.title, j.status, s.label, s.lat, s.lon,
+                       (SELECT COUNT(*) FROM dispatch_job_stop x WHERE x.job_id = j.id) AS stop_count,
+                       s.seq
+                FROM dispatch_job j
+                JOIN dispatch_job_stop s ON s.job_id = j.id AND s.status <> 'DONE'
+                WHERE j.vehicle_id = ? AND j.status IN ('ASSIGNED', 'EN_ROUTE', 'ARRIVED')
+                ORDER BY j.created_at DESC, s.seq
+                LIMIT 1
+                """, vehicleId);
+        if (rows.isEmpty()) {
             return;   // aktif görev yok
         }
-        double dlat = ((Number) job.get("dest_lat")).doubleValue();
-        double dlon = ((Number) job.get("dest_lon")).doubleValue();
+        Map<String, Object> job = rows.get(0);
+        double dlat = ((Number) job.get("lat")).doubleValue();
+        double dlon = ((Number) job.get("lon")).doubleValue();
         Map<String, Object> dest = new LinkedHashMap<>();
         dest.put("lat", dlat);
         dest.put("lon", dlon);
-        dest.put("label", job.get("dest_label"));
+        dest.put("label", job.get("label"));
+        dest.put("stopSeq", ((Number) job.get("seq")).intValue());
+        dest.put("stopCount", ((Number) job.get("stop_count")).intValue());
         dest.put("title", job.get("title"));
         resp.put("dest", dest);
         resp.put("jobStatus", job.get("status"));
