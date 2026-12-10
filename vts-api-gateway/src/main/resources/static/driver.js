@@ -91,12 +91,15 @@
   }
 
   // Sayfa yeniden yüklendiğinde geçerli oturumu sürdür (token backend'de hâlâ canlıysa).
-  (function resume() {
+  // DOSYA SONUNDA çağrılır: burada senkron çalışırsa aşağıdaki `var X_POLL_MS = …`
+  // atamaları henüz yapılmamış olur → setInterval(fn, undefined) ≈ 0 ms'lik polling
+  // ve timer handle'ı sonradan null'a ezilir (logout'ta durdurulamaz).
+  function resume() {
     var raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return;
     try { session = JSON.parse(raw); } catch (e) { return; }
     if (session && session.sessionToken) enterTracking();
-  })();
+  }
 
   // ── Takip ─────────────────────────────────────────────────────────────────
   function enterTracking() {
@@ -106,7 +109,7 @@
     $("loginBtn").disabled = false;
     setStatus("wait", "Konum bekleniyor…");
     initTabs();
-    showTab("tabDrive");
+    showTab("tabDrive", true);
     requestWakeLock();
     startGps();
     flushBacklog();
@@ -204,6 +207,7 @@
     var speedKmh = speedFrom(c, pos.timestamp);
 
     $("mSpeed").textContent = speedKmh == null ? "–" : speedKmh;
+    setSpeedGauge(speedKmh);
     $("mAcc").textContent = c.accuracy == null ? "–" : Math.round(c.accuracy);
     setGpsChip(c.accuracy);
     updateMap(c.latitude, c.longitude, speedKmh);
@@ -314,7 +318,28 @@
     return k ? k : null;                             // "RO:urban" gibi sayısal olmayan → yok say
   }
 
+  // Hız göstergesi: 270°'lik yay; ölçek limitin %30 fazlası (limit yoksa sabit tavan).
+  var GAUGE_ARC = 245;              // 2π·52 · 0.75 ≈ 245 (driver.html .gauge r=52)
+  var GAUGE_DEFAULT_MAX = 130;      // km/s — limit bilinmiyorken ölçek tavanı
+  var GAUGE_LIMIT_HEADROOM = 1.3;
+  var lastGaugeSpeed = null;
+  function setSpeedGauge(kmh) {
+    lastGaugeSpeed = kmh;
+    var arc = $("speedArc"); if (!arc) return;
+    var max = speedLimit ? speedLimit * GAUGE_LIMIT_HEADROOM : GAUGE_DEFAULT_MAX;
+    var f = kmh == null ? 0 : Math.max(0, Math.min(1, kmh / max));
+    arc.style.strokeDasharray = (GAUGE_ARC * f).toFixed(1) + " 400";
+    arc.style.opacity = f > 0 ? "1" : "0";   // 0'da yuvarlak uç tek nokta olarak kalmasın
+  }
+
+  function updateNetMetric() {
+    var el = $("mNet"); if (!el) return;
+    el.textContent = navigator.onLine ? "Çevrimiçi" : "Çevrimdışı";
+    el.style.color = navigator.onLine ? "var(--ok)" : "var(--warn)";
+  }
+
   function setLimitUI() {
+    setSpeedGauge(lastGaugeSpeed);   // ölçek limite bağlı: limit değişince yayı yeniden çiz
     $("mLimit").textContent = "Limit: " + (speedLimit ? speedLimit + " km/s" : "–");
     var ml = $("mapLimit"); if (ml) ml.textContent = speedLimit ? speedLimit : "–";
   }
@@ -647,72 +672,252 @@
       .catch(function () {});
   }
 
-  // ── Sekmeler (alt bar ile SPA geçişi) ─────────────────────────────────────
+  // ── Sekmeler: Instagram tarzı yatay pager ─────────────────────────────────
+  // Ana sekme (Sürüş) ortada, yardımcılar iki yanda. Sayfalar parmağı birebir takip
+  // eder; bırakınca hıza göre bir sonraki/önceki sayfaya "fırlatılır" ve yay (spring)
+  // fiziğiyle yerine oturur. Footer'daki sıvı gösterge aynı sürekli konumu (pos) izler:
+  // iki sekme arasında uzar, ortadaki ana küreye gelince onun içinde "erir".
+  var TAB_ORDER = ["tabMsg", "tabMap", "tabDrive", "tabAnnounce", "tabMaintenance"];
+  var MAIN_IDX = 2;                 // tabDrive — HTML'deki nav sırasıyla aynı olmalı
+  var EDGE_PX = 26;                 // haritada sayfa kaydırmak için kenardan başlama payı
+  var LOCK_PX = 8;                  // yatay/dikey karar eşiği
+  var FLICK_VEL = 0.45;             // sayfa/sn — bunun üstü "fırlatma" sayılır
+  var RUBBER = 0.3;                 // ilk/son sayfada lastik direnci
+  var SPRING_K = 210, SPRING_C = 25; // hafif alt-sönümlü yay: küçük, sıvımsı aşma
+  var BLOB_W = 58;                  // CSS .navBlob genişliği ile aynı
+
+  var pager = { pos: MAIN_IDX, vel: 0, target: MAIN_IDX, raf: 0, cur: null };
+  var navCenters = [], navBtns = [], renderQueued = false, lastActiveIdx = -1;
   var tabsInit = false;
+
+  function currentTabId() { return pager.cur || TAB_ORDER[MAIN_IDX]; }
+  function reducedMotion() {
+    return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  function clampIdx(i) { return Math.max(0, Math.min(TAB_ORDER.length - 1, i)); }
+
   function initTabs() {
     if (tabsInit) return; tabsInit = true;
-    document.querySelectorAll(".navBtn").forEach(function (b) {
-      b.onclick = function () { showTab(b.getAttribute("data-tab")); };
+    navBtns = TAB_ORDER.map(function (id) { return document.querySelector('.navBtn[data-tab="' + id + '"]'); });
+    navBtns.forEach(function (b, i) {
+      if (b) b.onclick = function () { showTab(TAB_ORDER[i]); };
     });
     var rc = $("mapRecenter");
     if (rc) rc.onclick = function () {
       mapFollow = true;
       if (mapReady && meMarker) lmap.setView(meMarker.getLatLng(), Math.max(lmap.getZoom(), 16));
     };
-    initSwipe();
+    initPagerGestures();
+    measureNav();
+    window.addEventListener("resize", function () { measureNav(); renderPager(); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { measureNav(); renderPager(); });
   }
 
-  // Kaydırarak sekme geçişi: sola kaydır → sonraki sekme, sağa → önceki.
-  var TAB_ORDER = ["tabDrive", "tabMap", "tabMsg", "tabAnnounce", "tabMaintenance"];
-  function currentTabId() {
-    var a = document.querySelector(".navBtn.active");
-    return a ? a.getAttribute("data-tab") : "tabDrive";
+  function measureNav() {
+    navCenters = navBtns.map(function (b) { return b ? b.offsetLeft + b.offsetWidth / 2 : 0; });
   }
-  var swipeInit = false, lastSwipeAt = 0;
-  function initSwipe() {
-    if (swipeInit) return; swipeInit = true;   // dinleyici yalnızca bir kez bağlansın
-    var view = $("trackView");
-    if (!view) return;
-    var sx = 0, sy = 0, tracking = false;
-    view.addEventListener("touchstart", function (e) {
-      if (e.touches.length !== 1 || (e.target.closest && e.target.closest("#map"))) { tracking = false; return; }
-      tracking = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY;   // harita dokunuşu Leaflet'in
-    }, { passive: true });
-    view.addEventListener("touchend", function (e) {
-      if (!tracking) return; tracking = false;
-      var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;       // belirgin + yatay
-      if (Date.now() - lastSwipeAt < 400) return;                               // çift-tetiklemeye karşı
-      var i = TAB_ORDER.indexOf(currentTabId()), ni = dx < 0 ? i + 1 : i - 1;
-      if (ni >= 0 && ni < TAB_ORDER.length) { lastSwipeAt = Date.now(); showTab(TAB_ORDER[ni]); }
-    }, { passive: true });
+
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(function () { renderQueued = false; renderPager(); });
   }
-  function showTab(id) {
-    ["tabDrive", "tabMap", "tabMsg", "tabAnnounce", "tabMaintenance"].forEach(function (t) {
-      var el = $(t); if (!el) return;
-      var show = t === id;
-      el.classList.toggle("hidden", !show);
-      // Yumuşak giriş: paneli yeniden akışa sokarken enter animasyonunu baştan tetikle.
-      if (show) { el.classList.remove("tab-enter"); void el.offsetWidth; el.classList.add("tab-enter"); }
+
+  // Tek kaynak: pager.pos (ör. 1.37 = Harita ile Sürüş arasında). Her şey ondan çizilir.
+  function renderPager() {
+    var p = pager.pos, n = TAB_ORDER.length;
+    TAB_ORDER.forEach(function (id, i) {
+      var el = $(id); if (!el) return;
+      var d = i - p, ad = Math.min(Math.abs(d), 1), vis = Math.abs(d) < 0.999;
+      el.style.visibility = vis ? "visible" : "hidden";
+      el.setAttribute("aria-hidden", vis && ad < 0.5 ? "false" : "true");
+      if (!vis) return;
+      // Dinlenme hâlinde transform yok: Android'de metin bulanıklığı ve Leaflet ölçüm sapması olmasın.
+      el.style.transform = ad < 0.0005 ? "none"
+        : "translate3d(" + (d * 100).toFixed(3) + "%,0,0) scale(" + (1 - 0.06 * ad).toFixed(4) + ")";
+      el.style.opacity = (1 - 0.45 * ad).toFixed(3);
     });
-    document.querySelectorAll(".navBtn").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-tab") === id);
-    });
+
+    var aur = $("aurora"); if (aur) aur.style.setProperty("--pos", p.toFixed(3));
+
+    var nav = $("bottomNav"), blob = $("navBlob");
+    if (blob && navCenters.length === n && navCenters[n - 1] > 0) {
+      var cp = Math.max(0, Math.min(n - 1, p));
+      var i0 = Math.floor(cp), i1 = Math.min(n - 1, i0 + 1), f = cp - i0;
+      var x = navCenters[i0] + (navCenters[i1] - navCenters[i0]) * f;
+      var stretch = Math.sin(Math.PI * f);                    // iki sekme ortasında en uzun
+      var w = BLOB_W * (1 + 0.8 * stretch) + Math.min(Math.abs(pager.vel) * 4, 16);
+      blob.style.width = w.toFixed(1) + "px";
+      blob.style.transform = "translate3d(" + (x - w / 2).toFixed(1) + "px,0,0)";
+      var dm = Math.min(Math.abs(cp - MAIN_IDX), 1);         // ana küreye yaklaştıkça erir
+      blob.style.opacity = dm.toFixed(3);
+      nav.style.setProperty("--main", (1 - dm).toFixed(3));
+      nav.style.setProperty("--blobx", x.toFixed(1) + "px");
+    }
+
+    var ai = clampIdx(Math.round(p));
+    if (ai !== lastActiveIdx) {
+      lastActiveIdx = ai;
+      navBtns.forEach(function (b, i) { if (b) b.classList.toggle("active", i === ai); });
+    }
+
+    // Haritaya yaklaşırken (komşu olunca) önceden kur: kaydırırken boş alan görünmesin.
+    if (!mapReady && Math.abs(p - TAB_ORDER.indexOf("tabMap")) < 1) initMap();
+  }
+
+  function stopAnim() {
+    if (pager.raf) { cancelAnimationFrame(pager.raf); pager.raf = 0; }
+  }
+
+  function animateTo(target, v0) {
+    pager.target = clampIdx(target);
+    pager.vel = v0 || 0;
+    if (pager.raf) return;
+    var last = performance.now();
+    var step = function (now) {
+      var dt = Math.min(0.032, (now - last) / 1000); last = now;
+      var a = SPRING_K * (pager.target - pager.pos) - SPRING_C * pager.vel;
+      pager.vel += a * dt; pager.pos += pager.vel * dt;
+      if (Math.abs(pager.target - pager.pos) < 0.0008 && Math.abs(pager.vel) < 0.02) {
+        pager.pos = pager.target; pager.vel = 0; pager.raf = 0;
+        renderPager(); settle();
+        return;
+      }
+      renderPager();
+      pager.raf = requestAnimationFrame(step);
+    };
+    pager.raf = requestAnimationFrame(step);
+  }
+
+  function jelly(el) {
+    if (!el) return;
+    el.classList.remove("jelly"); void el.offsetWidth; el.classList.add("jelly");
+  }
+
+  // Sayfa tam yerine oturdu: sekmeye özgü yan etkiler yalnızca sekme gerçekten değiştiyse.
+  function settle(quiet) {
+    var idx = clampIdx(Math.round(pager.pos)), id = TAB_ORDER[idx];
+    jelly(idx === MAIN_IDX ? $("navOrb") : document.querySelector("#navBlob i"));
+    if (id === pager.cur) return;
+    pager.cur = id;
+    if (!quiet && navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* desteklenmiyor */ } }
+    onTabShown(id);
+  }
+
+  function showTab(id, instant) {
+    var i = TAB_ORDER.indexOf(id); if (i < 0) return;
+    if (instant || reducedMotion()) {
+      stopAnim(); pager.pos = i; pager.vel = 0;
+      renderPager(); settle(instant);   // açılıştaki anlık geçiş titreşmesin
+      return;
+    }
+    animateTo(i, 0);
+  }
+
+  function onTabShown(id) {
     if (id === "tabMap") {
       initMap();
-      // Harita gizliyken kurulduysa boyutu 0 olur; görünür olunca ve giriş animasyonu
-      // bitince iki kez yeniden ölç (kayma/gri alan olmasın).
+      // Harita ilk kez görünür olunca boyutunu yeniden ölç (gri alan/kayma olmasın).
       var remeasure = function () {
         if (!lmap) return;
         lmap.invalidateSize();
         if (meMarker && mapFollow) lmap.setView(meMarker.getLatLng(), Math.max(lmap.getZoom(), 15));
       };
-      setTimeout(remeasure, 80);
-      setTimeout(remeasure, 380);
+      setTimeout(remeasure, 60);
+      setTimeout(remeasure, 300);
       setTimeout(updateMapJob, 200);   // aktif görev varsa hedef + çizgi + navigasyon göster
     }
     if (id === "tabAnnounce") clearAnnounceBadge();
     if (id === "tabMaintenance") { clearMtnBadge(); loadMaintenance(); }
+  }
+
+  // Pointer Events: dokunma + fare aynı yoldan. .page'lerde touch-action: pan-y olduğu
+  // için dikey kaydırma tarayıcıda kalır (o durumda pointercancel gelir), yatay bize düşer.
+  function initPagerGestures() {
+    var el = $("pager"); if (!el) return;
+    var st = null;
+
+    el.addEventListener("pointerdown", function (e) {
+      if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+      var t = e.target, r = el.getBoundingClientRect();
+      var onMap = !!(t.closest && t.closest("#map"));
+      var edge = e.clientX - r.left < EDGE_PX || r.right - e.clientX < EDGE_PX;
+      if (onMap && !edge) return;                                  // haritayı Leaflet kaydırır
+      if (e.pointerType === "mouse" && t.closest && t.closest("input, textarea, audio")) return;
+      if (onMap) e.stopPropagation();                              // kenar kaydırması: Leaflet almasın
+      stopAnim();                                                  // havadaki sayfayı yakala
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY, pos0: pager.pos, w: r.width || 1,
+             locked: false, samples: [{ x: e.clientX, t: e.timeStamp }] };
+    }, true);
+
+    el.addEventListener("pointermove", function (e) {
+      if (!st || e.pointerId !== st.id) return;
+      var dx = e.clientX - st.x, dy = e.clientY - st.y;
+      if (!st.locked) {
+        if (Math.abs(dx) > LOCK_PX && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          st.locked = true; st.x = e.clientX; dx = 0;              // eşik sıçraması olmasın
+          try { el.setPointerCapture(e.pointerId); } catch (err) { /* yakalama opsiyonel */ }
+          el.classList.add("dragging");
+        } else if (Math.abs(dy) > LOCK_PX) { release(e); return; } // dikey hareket: kaydırmaya bırak
+        else return;
+      }
+      var max = TAB_ORDER.length - 1, p = st.pos0 - dx / st.w;
+      if (p < 0) p *= RUBBER; else if (p > max) p = max + (p - max) * RUBBER;
+      st.samples.push({ x: e.clientX, t: e.timeStamp });
+      if (st.samples.length > 6) st.samples.shift();
+      pager.vel = velocity(st);
+      pager.pos = p;
+      scheduleRender();
+    });
+
+    var release = function (e) {
+      if (!st || (e && e.pointerId !== st.id)) return;
+      var s = st; st = null;
+      el.classList.remove("dragging");
+      var start = clampIdx(Math.round(s.pos0));
+      if (!s.locked) {                                             // dokundu ama kaydırmadı
+        if (pager.pos !== Math.round(pager.pos)) animateTo(Math.round(pager.pos), pager.vel);
+        return;
+      }
+      suppressNextClick();
+      var v = velocity(s), target = Math.round(pager.pos);
+      if (Math.abs(v) > FLICK_VEL) target = v > 0 ? Math.floor(pager.pos) + 1 : Math.ceil(pager.pos) - 1;
+      target = Math.max(start - 1, Math.min(start + 1, target));  // tek hamlede bir sayfa
+      animateTo(target, Math.max(-8, Math.min(8, v)));
+    };
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+  }
+
+  // Son ~100 ms'deki parmak hızı, sayfa/sn cinsinden (sola kaydırma = pozitif).
+  function velocity(s) {
+    var a = s.samples[0], b = s.samples[s.samples.length - 1];
+    var dt = b.t - a.t;
+    if (dt <= 0) return 0;
+    return -((b.x - a.x) / dt) * 1000 / s.w;
+  }
+
+  // Sürükleme bitince altta kalan butona "tık" gitmesin.
+  function suppressNextClick() {
+    var h = function (e) { e.stopPropagation(); e.preventDefault(); };
+    window.addEventListener("click", h, true);
+    setTimeout(function () { window.removeEventListener("click", h, true); }, 60);
+  }
+
+  // Butonlara sıvı dokunma dalgası (ripple): basılan noktadan yayılan ışık.
+  function initLiquidPress() {
+    document.addEventListener("pointerdown", function (e) {
+      var b = e.target.closest && e.target.closest("button:not(.navBtn)");
+      if (!b || b.disabled) return;
+      var r = b.getBoundingClientRect(), size = Math.max(r.width, r.height) * 2.2;
+      var rp = document.createElement("span");
+      rp.className = "ripple";
+      rp.style.width = rp.style.height = size + "px";
+      rp.style.left = (e.clientX - r.left - size / 2) + "px";
+      rp.style.top = (e.clientY - r.top - size / 2) + "px";
+      b.appendChild(rp);
+      setTimeout(function () { rp.remove(); }, 700);
+    }, { passive: true });
   }
 
   // ── Gömülü harita (kendi konum + rota izi) ────────────────────────────────
@@ -878,7 +1083,7 @@
   }
 
   function onNewBroadcast(b) {
-    if ($("tabAnnounce").classList.contains("hidden")) { bcUnread++; updateAnnounceBadge(); }
+    if (currentTabId() !== "tabAnnounce") { bcUnread++; updateAnnounceBadge(); }
     showBcBanner(b);
     // Acil duyuruda daha güçlü/uzun titreşim.
     if (navigator.vibrate) navigator.vibrate(b.severity === "URGENT" ? [300, 120, 300, 120, 300] : [120, 60, 120]);
@@ -950,7 +1155,7 @@
       .then(function (list) {
         mtnData = list || [];
         updateMtnBadge();
-        if (!$("tabMaintenance").classList.contains("hidden")) renderMaintenance(mtnData);
+        if (currentTabId() === "tabMaintenance") renderMaintenance(mtnData);
       })
       .catch(function () {})
       .then(function () { mtnPolling = false; });
@@ -968,7 +1173,7 @@
   function updateMtnBadge() {
     var el = $("mtnBadge"); if (!el) return;
     var n = dueNeedingAction();
-    if (n > 0 && $("tabMaintenance").classList.contains("hidden")) {
+    if (n > 0 && currentTabId() !== "tabMaintenance") {
       el.textContent = n > 99 ? "99+" : n; el.classList.remove("hidden");
     } else el.classList.add("hidden");
   }
@@ -1143,4 +1348,10 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
+
+  initLiquidPress();
+  updateNetMetric();
+  window.addEventListener("online", updateNetMetric);
+  window.addEventListener("offline", updateNetMetric);
+  resume();   // tüm modül değişkenleri atandıktan sonra (bkz. resume() açıklaması)
 })();

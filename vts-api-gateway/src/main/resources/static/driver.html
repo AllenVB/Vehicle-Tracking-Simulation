@@ -3,217 +3,355 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#00f5d4">
+  <meta name="theme-color" content="#060b14">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/driver-icon.svg">
   <title>FleetFlow Sürücü</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     :root {
-      --bg: #0b1220; --panel: rgba(20, 33, 52, .72); --line: rgba(0, 245, 212, .18);
-      --teal: #00f5d4; --teal-dim: #0bbfa8; --text: #e6f2f0; --muted: #8aa0ad;
+      --bg: #060b14; --bg-2: #0a1426;
+      --panel: rgba(16, 27, 44, .78);
+      --inset: rgba(4, 10, 20, .5);
+      --stroke: rgba(255, 255, 255, .10); --stroke-2: rgba(255, 255, 255, .18);
+      --line: rgba(0, 245, 212, .18);
+      --teal: #00f5d4; --teal-dim: #0bbfa8; --teal-deep: #06786b; --violet: #7c5cff; --sky: #38bdf8;
+      --text: #eaf4f2; --muted: #8b9db0;
       --danger: #ff5d6c; --warn: #ffcf5c; --ok: #34d399;
-      --nav-h: 66px;
+      --radius: 22px; --nav-h: 74px;
+      --ease-out: cubic-bezier(.22, 1, .36, 1);
+      --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(0, 0, 0, .25);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; }
     body {
-      background: radial-gradient(1200px 600px at 50% -10%, #12324a 0%, var(--bg) 55%) fixed;
-      color: var(--text); font: 15px/1.45 -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
-      display: flex; flex-direction: column; min-height: 100dvh;
-      padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+      background: var(--bg); color: var(--text); overflow: hidden;
+      font: 15px/1.45 Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1, "cv11" 1;
     }
-    .wrap { flex: 1; display: flex; flex-direction: column; padding: 16px; gap: 14px; max-width: 520px; margin: 0 auto; width: 100%;
-      padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px); }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .3px; }
-    .brand .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 14px var(--teal); }
-    .brand small { color: var(--muted); font-weight: 500; letter-spacing: 0; }
-    .brand .platePill { margin-left: auto; font-weight: 800; letter-spacing: 1px; font-size: 15px; }
+
+    /* ── Aurora arka plan: yavaş süzülen bulanık ışık lekeleri + pager'a göre paralaks ── */
+    .aurora { position: fixed; inset: -20%; z-index: 0; pointer-events: none;
+      transform: translate3d(calc(var(--pos, 2) * -14px), 0, 0); }
+    .aurora i { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .42; will-change: transform; }
+    .aurora i:nth-child(1) { width: 60vmax; height: 60vmax; left: 5%; top: -5%;
+      background: radial-gradient(circle, rgba(0, 245, 212, .55), transparent 65%); animation: drift1 26s ease-in-out infinite alternate; }
+    .aurora i:nth-child(2) { width: 55vmax; height: 55vmax; right: -5%; top: 25%;
+      background: radial-gradient(circle, rgba(124, 92, 255, .45), transparent 65%); animation: drift2 32s ease-in-out infinite alternate; }
+    .aurora i:nth-child(3) { width: 50vmax; height: 50vmax; left: 15%; bottom: -10%;
+      background: radial-gradient(circle, rgba(56, 189, 248, .35), transparent 65%); animation: drift3 38s ease-in-out infinite alternate; }
+    @keyframes drift1 { to { transform: translate3d(12vmax, 8vmax, 0) scale(1.15); } }
+    @keyframes drift2 { to { transform: translate3d(-14vmax, -6vmax, 0) scale(.9); } }
+    @keyframes drift3 { to { transform: translate3d(8vmax, -10vmax, 0) scale(1.1); } }
+    .grain { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .5;
+      background: radial-gradient(120% 80% at 50% 0%, transparent 40%, rgba(3, 6, 12, .75) 100%); }
+
+    .wrap { position: relative; z-index: 1; height: 100dvh; display: flex; flex-direction: column;
+      max-width: 520px; margin: 0 auto; width: 100%;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+
+    /* ── Üst bar ─────────────────────────────────────────────── */
+    .topBar { flex: none; display: flex; align-items: center; gap: 11px; padding: 14px 18px 8px; }
+    .logo { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex: none;
+      font-weight: 800; font-size: 17px; color: #03211d;
+      background: linear-gradient(145deg, #5bffe9, var(--teal) 45%, var(--teal-deep));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 6px 18px -4px rgba(0, 245, 212, .55); }
+    .brandTxt { line-height: 1.1; }
+    .brandTxt b { display: block; font-size: 16px; letter-spacing: -.2px; }
+    .brandTxt small { color: var(--muted); font-size: 11.5px; font-weight: 500; }
+    .platePill { margin-left: auto; font-weight: 800; letter-spacing: 1.2px; font-size: 13px; padding: 7px 12px;
+      border-radius: 12px; background: rgba(255, 255, 255, .06); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
+    .platePill:empty { display: none; }
+
+    /* ── Cam kart ────────────────────────────────────────────── */
     .card {
-      background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px;
-      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      position: relative; border-radius: var(--radius); padding: 18px;
+      background:
+        linear-gradient(160deg, rgba(22, 36, 58, .82), rgba(10, 18, 32, .7)) padding-box,
+        linear-gradient(150deg, rgba(255, 255, 255, .24), rgba(255, 255, 255, .04) 38%, rgba(0, 245, 212, .22)) border-box;
+      border: 1px solid transparent;
+      box-shadow: var(--glass-hi), 0 24px 50px -24px rgba(0, 0, 0, .75);
     }
-    label { display: block; color: var(--muted); font-size: 12px; margin: 12px 0 6px; text-transform: uppercase; letter-spacing: .6px; }
+    label { display: block; color: var(--muted); font-size: 11px; font-weight: 600; margin: 14px 0 7px; text-transform: uppercase; letter-spacing: .8px; }
     input {
-      width: 100%; padding: 14px; border-radius: 12px; border: 1px solid var(--line);
-      background: #0c1a2b; color: var(--text); font-size: 16px; outline: none;
+      width: 100%; padding: 14px 15px; border-radius: 14px; border: 1px solid var(--stroke);
+      background: var(--inset); color: var(--text); font: inherit; font-size: 16px; outline: none;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35); transition: border-color .2s, box-shadow .25s;
     }
-    input:focus { border-color: var(--teal-dim); }
+    input::placeholder { color: rgba(139, 157, 176, .6); }
+    input:focus { border-color: rgba(0, 245, 212, .55); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35), 0 0 0 4px rgba(0, 245, 212, .12); }
+
+    /* ── Sıvı butonlar ───────────────────────────────────────── */
     button {
-      width: 100%; margin-top: 18px; padding: 15px; border: 0; border-radius: 12px; cursor: pointer;
-      background: linear-gradient(180deg, var(--teal), var(--teal-dim)); color: #04231f; font-size: 16px; font-weight: 700;
-      transition: transform .12s ease, opacity .2s ease; touch-action: manipulation;
+      position: relative; overflow: hidden; isolation: isolate;
+      width: 100%; margin-top: 18px; padding: 15px; border: 0; border-radius: 16px; cursor: pointer;
+      font: inherit; font-size: 16px; font-weight: 700; color: #03211d; letter-spacing: .1px;
+      background: linear-gradient(180deg, #4dffe6, var(--teal) 40%, var(--teal-dim));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -2px 6px rgba(0, 0, 0, .18), 0 10px 26px -10px rgba(0, 245, 212, .7);
+      transition: transform .22s var(--ease-out), opacity .2s ease, box-shadow .25s; touch-action: manipulation;
     }
-    button:active:not(:disabled) { transform: scale(.98); }
-    button:disabled { opacity: .55; }
-    button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+    button::after { /* üstten süzülen parlama (specular) */
+      content: ""; position: absolute; inset: 0 0 50% 0; border-radius: inherit; pointer-events: none; z-index: -1;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .28), transparent); opacity: .7; }
+    button:active:not(:disabled) { transform: scale(.965); }
+    button:disabled { opacity: .5; }
+    button.ghost { background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); color: var(--text); box-shadow: var(--glass-hi); }
+    button.ghost::after { opacity: .25; }
+    button.danger { background: rgba(255, 93, 108, .08); border: 1px solid rgba(255, 93, 108, .35); color: #ff8e99; box-shadow: var(--glass-hi); }
+    .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
+      background: radial-gradient(circle, rgba(255, 255, 255, .45), rgba(255, 255, 255, .12) 45%, transparent 70%);
+      transform: scale(0); animation: ripple .65s var(--ease-out) forwards; }
+    @keyframes ripple { to { transform: scale(1); opacity: 0; } }
+
     .err { color: var(--danger); min-height: 18px; font-size: 13px; margin-top: 10px; }
     .hidden { display: none !important; }
-
-    /* Tracking view */
-    .statusRow { display: flex; align-items: center; gap: 12px; }
-    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; font-weight: 700; font-size: 13px; border: 1px solid var(--line); }
-    .pill .beat { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
-    .pill.live .beat { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: beat 1.4s infinite; }
-    .pill.warnp .beat { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
-    .pill.offp .beat { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
-    @keyframes beat { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.5); opacity: .5; } }
-    .plate { font-weight: 800; font-size: 20px; letter-spacing: 1px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 4px; }
-    .metric { background: #0c1a2b; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-    .metric .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
-    .metric .v { font-size: 26px; font-weight: 800; margin-top: 4px; }
-    .metric .u { color: var(--muted); font-size: 13px; font-weight: 600; }
-    .metric.over { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger) inset; }
-    .metric.over .v, .metric.over #mLimit { color: var(--danger); }
     .note { color: var(--muted); font-size: 12px; text-align: center; }
     a.small { color: var(--teal-dim); font-size: 12px; }
 
-    /* Mesajlaşma */
-    .sectionLabel { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; margin: 4px 0 8px; }
-    .msgList { display: flex; flex-direction: column; gap: 8px; max-height: 48dvh; overflow-y: auto;
-      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-    /* WhatsApp gibi: gelen (Merkez) solda, kendi mesajın (Sen) sağda. */
-    .msg { max-width: 82%; align-self: flex-start; background: #12324a; border: 1px solid var(--line);
-      border-radius: 12px 12px 12px 4px; padding: 8px 12px; }
-    .msg .cat { color: var(--teal-dim); font-size: 10px; }
-    .msg .body { margin-top: 2px; }
-    .msg.me { align-self: flex-end; background: rgba(0, 245, 212, .16); border-radius: 12px 12px 4px 12px; }
-    .msg.me .cat { color: var(--teal); text-align: right; }
-    .replies { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .replies button { width: auto; margin-top: 0; padding: 12px 14px; font-size: 14px; flex: 1 1 42%;
-      background: #12324a; color: var(--text); border: 1px solid var(--line); font-weight: 600; }
-    .replies button:active { background: #16405e; }
-    .compose { display: flex; gap: 8px; margin-top: 10px; }
-    .compose input { flex: 1; }
-    .compose button { width: auto; margin-top: 0; padding: 0 16px; font-size: 15px; }
-    .compose button.recording { background: var(--danger); color: #fff; animation: recPulse 1s infinite; }
-    @keyframes recPulse { 50% { opacity: .55; } }
-    .audioBtn { display: inline-flex; align-items: center; gap: 6px; background: rgba(0,245,212,.14); color: var(--text);
-      border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+    /* ── Giriş ───────────────────────────────────────────────── */
+    #loginView { margin: auto 16px; padding: 26px 22px 22px; animation: rise .6s var(--ease-out) both; }
+    .loginHero { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 6px; }
+    .loginHero .orbBig { width: 74px; height: 74px; border-radius: 24px; display: grid; place-items: center; margin-bottom: 14px;
+      font-size: 34px; font-weight: 800; color: #03211d;
+      background: linear-gradient(145deg, #7cfff0, var(--teal) 45%, var(--teal-deep));
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, .6), inset 0 -6px 14px rgba(0, 0, 0, .25), 0 18px 40px -10px rgba(0, 245, 212, .65);
+      animation: floaty 5s ease-in-out infinite; }
+    .loginHero h2 { margin: 0; font-size: 24px; letter-spacing: -.4px; }
+    .loginHero p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+    @keyframes floaty { 50% { transform: translateY(-6px) rotate(-2deg); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
 
-    /* GPS kalite mikro-göstergesi (statusRow) */
-    .gpsChip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
-      font-size: 12px; font-weight: 700; border: 1px solid var(--line); color: var(--muted); }
+    /* ── Pager (Instagram tarzı yatay sayfalar) ─────────────── */
+    #trackView { position: relative; flex: 1; min-height: 0; }
+    .pager { position: absolute; inset: 0; overflow: hidden; touch-action: pan-y; }
+    .pager.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+    .page { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; visibility: hidden;
+      padding: 4px 16px calc(var(--nav-h) + 30px + env(safe-area-inset-bottom));
+      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+      transform-origin: 50% 40%; will-change: transform, opacity; scrollbar-width: none; }
+    .page::-webkit-scrollbar { display: none; }
+    .page.fill { display: flex; flex-direction: column; overflow: hidden; }
+    .page.fill > .card { flex: 1; min-height: 0; }
+    .pageHead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 6px 4px 12px; }
+    .pageHead .eyebrow { color: var(--teal); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; }
+    .pageHead h1 { margin: 2px 0 0; font-size: 28px; line-height: 1.05; letter-spacing: -.8px; font-weight: 800; }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+
+    /* ── Sürüş ───────────────────────────────────────────────── */
+    .statusRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; font-weight: 700; font-size: 13px;
+      background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
+    .pill .beat { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); position: relative; }
+    .pill.live .beat { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .pill.live .beat::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--ok); animation: sonar 1.6s var(--ease-out) infinite; }
+    .pill.warnp .beat { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+    .pill.offp .beat { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+    @keyframes sonar { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
+    .plate { font-weight: 800; font-size: 20px; letter-spacing: 1px; }
+
+    .speedHero { display: flex; align-items: center; gap: 16px; margin-top: 14px; padding: 14px;
+      border-radius: 20px; background: var(--inset); border: 1px solid var(--stroke); box-shadow: inset 0 2px 10px rgba(0, 0, 0, .3); }
+    .gauge { position: relative; width: 148px; height: 148px; flex: none; }
+    .gauge svg { width: 100%; height: 100%; transform: rotate(135deg); overflow: visible; }
+    .gauge circle { fill: none; stroke-width: 9; stroke-linecap: round; }
+    .gauge .track { stroke: rgba(255, 255, 255, .07); stroke-dasharray: 245 400; }
+    .gauge .arc { stroke: url(#gaugeGrad); stroke-dasharray: 0 400; opacity: 0; filter: drop-shadow(0 0 6px rgba(0, 245, 212, .55));
+      transition: stroke-dasharray .7s var(--ease-out), stroke .3s; }
+    .gauge .readout { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .gauge .readout .v { font-size: 44px; font-weight: 800; letter-spacing: -2px; line-height: 1; }
+    .gauge .readout .u { color: var(--muted); font-size: 12px; font-weight: 600; margin-top: 4px; }
+    .speedSide { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+    .speedSide .k { color: var(--muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .7px; }
+    .speedSide .lim { font-size: 15px; font-weight: 700; margin-top: 2px; }
+    .speedHero.over { border-color: rgba(255, 93, 108, .6); box-shadow: inset 0 0 0 1px rgba(255, 93, 108, .4), 0 0 30px -6px rgba(255, 93, 108, .5); }
+    .speedHero.over .arc { stroke: var(--danger); filter: drop-shadow(0 0 8px rgba(255, 93, 108, .8)); }
+    .speedHero.over .v, .speedHero.over #mLimit { color: var(--danger); }
+
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+    .metric { background: var(--inset); border: 1px solid var(--stroke); border-radius: 16px; padding: 12px; box-shadow: inset 0 2px 8px rgba(0, 0, 0, .25); }
+    .metric .k { color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
+    .metric .v { font-size: 22px; font-weight: 800; margin-top: 4px; letter-spacing: -.5px; }
+    .metric .u { color: var(--muted); font-size: 12px; font-weight: 600; }
+
+    .jobCard { margin-top: 14px; padding: 14px; border-radius: 18px; border: 1px solid var(--line); background: var(--inset);
+      box-shadow: inset 3px 0 0 var(--teal), inset 0 2px 8px rgba(0, 0, 0, .25); }
+    .jobCard .h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .jobCard .ttl { font-weight: 800; font-size: 15px; }
+    .navLink { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; padding: 11px; border-radius: 14px;
+      background: rgba(0, 245, 212, .10); border: 1px solid rgba(0, 245, 212, .45); color: var(--teal); font-weight: 800; text-decoration: none; }
+    .permBox { margin-top: 14px; padding: 13px 14px; border-radius: 16px; border: 1px solid rgba(255, 93, 108, .5); background: rgba(255, 93, 108, .08); }
+    .permBox .t { font-weight: 700; color: var(--danger); }
+    .permBox .d { color: var(--muted); font-size: 13px; margin-top: 3px; }
+
+    /* GPS kalite mikro-göstergesi */
+    .gpsChip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; border: 1px solid var(--stroke); background: rgba(255, 255, 255, .04); color: var(--muted); }
     .gpsChip .d { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     .gpsChip.good { color: var(--ok); border-color: rgba(52, 211, 153, .4); } .gpsChip.good .d { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
     .gpsChip.mid { color: var(--warn); border-color: rgba(255, 207, 92, .4); } .gpsChip.mid .d { background: var(--warn); }
     .gpsChip.low { color: var(--danger); border-color: rgba(255, 93, 108, .4); } .gpsChip.low .d { background: var(--danger); }
 
-    /* Haritada "bugün" mini özeti */
-    .tripSummary { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; gap: 16px;
-      background: rgba(11, 18, 30, .82); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; backdrop-filter: blur(8px); }
-    .tripSummary .k { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .5px; }
+    /* ── Harita ──────────────────────────────────────────────── */
+    .mapCard { padding: 0; overflow: hidden; }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; background: #0a1424; z-index: 0; border-radius: inherit; }
+    .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.92) saturate(.65); }
+    .leaflet-container { background: #0a1424; font: inherit; }
+    .glassChip { background: rgba(8, 14, 26, .62); border: 1px solid rgba(255, 255, 255, .14); border-radius: 16px;
+      backdrop-filter: blur(16px) saturate(170%); -webkit-backdrop-filter: blur(16px) saturate(170%);
+      box-shadow: var(--glass-hi), 0 10px 24px -10px rgba(0, 0, 0, .7); }
+    .mapOverlay { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 8px; }
+    .mapOverlay .chip { padding: 8px 13px; }
+    .mapOverlay .chip .k, .tripSummary .k { color: var(--muted); font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
+    .mapOverlay .chip .v { font-weight: 800; font-size: 19px; }
+    .mapOverlay .chip.over { border-color: var(--danger); } .mapOverlay .chip.over .v { color: var(--danger); }
+    .tripSummary { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; gap: 16px; padding: 9px 14px; }
     .tripSummary .v { font-weight: 800; font-size: 15px; }
+    .mapRecenter, .mapZoom button { width: 46px; height: 46px; margin: 0; padding: 0; border-radius: 15px; color: var(--teal);
+      display: flex; align-items: center; justify-content: center; background: rgba(8, 14, 26, .62); border: 1px solid rgba(255, 255, 255, .14);
+      backdrop-filter: blur(16px) saturate(170%); -webkit-backdrop-filter: blur(16px) saturate(170%); box-shadow: var(--glass-hi); }
+    .mapRecenter { position: absolute; right: 12px; bottom: 12px; z-index: 5; }
+    .mapRecenter svg { width: 24px; height: 24px; }
+    .mapZoom { position: absolute; right: 12px; bottom: 68px; z-index: 5; display: flex; flex-direction: column; gap: 6px; }
+    .mapZoom button { font-size: 26px; font-weight: 700; line-height: 1; }
+    #mapNavBtn { position: absolute; left: 12px; bottom: 70px; z-index: 5; margin: 0; width: auto; padding: 11px 16px; border-radius: 15px; font-size: 14px; }
 
-    /* Duyuru önem derecesi (acil) */
-    .bcastBanner.urgent { border-color: var(--danger); border-left-color: var(--danger); }
-    .bcastBanner.urgent .ic, .bcastBanner.urgent .lab { color: var(--danger); }
-    .announce.urgent { border-left-color: var(--danger); }
+    /* ── Mesajlaşma ──────────────────────────────────────────── */
+    .chatCard { display: flex; flex-direction: column; padding: 14px; }
+    .msgList { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding: 2px 2px 6px;
+      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    /* WhatsApp gibi: gelen (Merkez) solda, kendi mesajın (Sen) sağda. */
+    .msg { max-width: 82%; align-self: flex-start; padding: 9px 13px; border-radius: 18px 18px 18px 6px;
+      background: rgba(255, 255, 255, .07); border: 1px solid var(--stroke); box-shadow: var(--glass-hi);
+      animation: bubble .38s var(--ease-out) both; transform-origin: 0 100%; }
+    .msg .cat { color: var(--teal-dim); font-size: 10px; font-weight: 600; }
+    .msg .body { margin-top: 2px; word-break: break-word; }
+    .msg.me { align-self: flex-end; border-radius: 18px 18px 6px 18px; transform-origin: 100% 100%;
+      background: linear-gradient(160deg, rgba(0, 245, 212, .28), rgba(0, 160, 140, .16)); border-color: rgba(0, 245, 212, .3); }
+    .msg.me .cat { color: var(--teal); text-align: right; }
+    @keyframes bubble { from { opacity: 0; transform: scale(.85) translateY(6px); } to { opacity: 1; transform: none; } }
+    .replies { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; scrollbar-width: none; flex: none; }
+    .replies::-webkit-scrollbar { display: none; }
+    .replies button { width: auto; flex: none; margin-top: 0; padding: 10px 14px; font-size: 13.5px; font-weight: 600; border-radius: 999px;
+      background: rgba(255, 255, 255, .06); color: var(--text); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); white-space: nowrap; }
+    .compose { flex: none; display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+    .compose input { flex: 1; border-radius: 999px; padding: 13px 16px; }
+    .compose button { width: 48px; height: 48px; flex: none; margin-top: 0; padding: 0; border-radius: 50%; font-size: 18px; }
+    #msgMic { background: rgba(255, 255, 255, .06); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
+    .compose button.recording { background: var(--danger); color: #fff; animation: recPulse 1s infinite; }
+    @keyframes recPulse { 50% { box-shadow: 0 0 0 8px rgba(255, 93, 108, .25); } }
+    .audioBtn { display: inline-flex; align-items: center; gap: 6px; background: rgba(0, 245, 212, .14); color: var(--text);
+      border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+
+    /* ── Duyurular ───────────────────────────────────────────── */
+    .announceList, .mtnList { display: flex; flex-direction: column; gap: 10px; }
+    .announce { padding: 13px 15px; border-radius: 18px; background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke);
+      box-shadow: inset 3px 0 0 var(--teal), var(--glass-hi); }
+    .announce .t { font-weight: 800; margin-bottom: 3px; }
+    .announce .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
+    .announce.urgent { border-color: rgba(255, 93, 108, .4); box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi); }
     .announce .sev { display: inline-block; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px;
       color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: 1px 5px; margin-left: 6px; vertical-align: middle; }
 
-    /* ── Sekmeler (SPA) ─────────────────────────────────────── */
-    .tabPanel { display: flex; flex-direction: column; }
-    /* Sekme geçişi: yeni panel yumuşakça yukarı kayarak açılır (tek yönlü, jank yok). */
-    .tabPanel.tab-enter { animation: tabIn .34s cubic-bezier(.2, .7, .2, 1) both; }
-    @keyframes tabIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-    /* Gömülü harita: koyu tema (OSM invert), kendi konum + rota izi */
-    #map { height: calc(100dvh - 260px); min-height: 300px; width: 100%; border-radius: 18px;
-      border: 1px solid var(--line); overflow: hidden; background: #0c1a2b; z-index: 0; }
-    .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.7); }
-    .leaflet-container { background: #0c1a2b; }
-    .mapCard { padding: 0; overflow: hidden; position: relative; }
-    .mapOverlay { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 8px; }
-    .mapOverlay .chip { background: rgba(11,18,30,.82); border: 1px solid var(--line); border-radius: 12px;
-      padding: 8px 12px; backdrop-filter: blur(8px); }
-    .mapOverlay .chip .k { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
-    .mapOverlay .chip .v { font-weight: 800; font-size: 18px; }
-    .mapOverlay .chip.over { border-color: var(--danger); } .mapOverlay .chip.over .v { color: var(--danger); }
-    .mapRecenter { position: absolute; right: 12px; bottom: 12px; z-index: 5; width: 46px; height: 46px; margin: 0;
-      border-radius: 14px; padding: 0; display: flex; align-items: center; justify-content: center;
-      background: rgba(11,18,30,.9); border: 1px solid var(--line); color: var(--teal); }
-    .mapRecenter svg { width: 24px; height: 24px; }
-    .mapZoom { position: absolute; right: 12px; bottom: 70px; z-index: 5; display: flex; flex-direction: column; gap: 6px; }
-    .mapZoom button { width: 46px; height: 46px; margin: 0; padding: 0; border-radius: 14px; line-height: 1;
-      font-size: 26px; font-weight: 800; background: rgba(11,18,30,.9); border: 1px solid var(--line); color: var(--teal);
-      display: flex; align-items: center; justify-content: center; transition: transform .1s ease; }
-    .mapZoom button:active { transform: scale(.9); }
-
-    /* ── Duyurular ──────────────────────────────────────────── */
-    .announceList { display: flex; flex-direction: column; gap: 10px; max-height: calc(100dvh - 210px); overflow-y: auto;
-      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-    .announce { background: #0c1a2b; border: 1px solid var(--line); border-left: 3px solid var(--teal); border-radius: 14px; padding: 12px 14px; }
-    .announce .t { font-weight: 800; margin-bottom: 3px; }
-    .announce .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
-
-    /* ── Bakım ──────────────────────────────────────────────── */
-    .mtnList { display: flex; flex-direction: column; gap: 12px; max-height: calc(100dvh - 210px); overflow-y: auto;
-      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-    .mtnCard { background: #0c1a2b; border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
-    .mtnCard.due { border-left: 3px solid var(--danger); }
+    /* ── Bakım ───────────────────────────────────────────────── */
+    .sectionLabel { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .8px; margin: 0 0 10px; }
+    .mtnCard { padding: 14px; border-radius: 18px; background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
+    .mtnCard.due { box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi); }
     .mtnCard .h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .mtnCard .nm { font-weight: 800; font-size: 15px; }
-    .mtnCard .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-    .mtnBadge { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
-    .mtnBadge.PENDING { background: rgba(245,180,60,.16); color: #f5b43c; }
-    .mtnBadge.IN_PROGRESS { background: rgba(80,150,245,.16); color: #6aa8ff; }
-    .mtnBadge.DONE { background: rgba(0,245,212,.14); color: var(--teal); }
-    .mtnActions { display: flex; gap: 8px; margin-top: 12px; }
-    .mtnActions button { flex: 1; margin: 0; padding: 10px 0; font-size: 13px; font-weight: 800; border-radius: 12px;
-      border: 1px solid var(--line); background: #0b1220; color: var(--text); }
-    .mtnActions button.on { border-color: var(--teal); color: var(--teal); background: rgba(0,245,212,.10); }
-    .mtnActions button { transition: border-color .2s, color .2s, background-color .2s, transform .12s; }
-    .mtnActions button:active { transform: scale(.96); }
+    .mtnCard .sub, .jobCard .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .mtnBadge { font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+      transition: background-color .35s ease, color .35s ease; }
+    .mtnBadge.PENDING { background: rgba(245, 180, 60, .16); color: #f5b43c; }
+    .mtnBadge.IN_PROGRESS { background: rgba(80, 150, 245, .16); color: #6aa8ff; }
+    .mtnBadge.DONE { background: rgba(0, 245, 212, .14); color: var(--teal); }
+    .mtnActions { display: flex; gap: 6px; margin-top: 12px; padding: 4px; border-radius: 14px; background: var(--inset); border: 1px solid var(--stroke); }
+    .mtnActions button { flex: 1; margin: 0; padding: 9px 0; font-size: 12.5px; font-weight: 700; border-radius: 10px;
+      border: 1px solid transparent; background: transparent; color: var(--muted); box-shadow: none;
+      transition: border-color .25s, color .25s, background-color .25s, transform .2s var(--ease-out); }
+    .mtnActions button::after { display: none; }
+    .mtnActions button.on { border-color: rgba(0, 245, 212, .45); color: var(--teal);
+      background: linear-gradient(180deg, rgba(0, 245, 212, .18), rgba(0, 245, 212, .06)); box-shadow: var(--glass-hi); }
 
-    /* ── Kart giriş animasyonları (bakım + duyuru, hafif stagger) ─────────── */
-    .mtnCard, .announce { animation: cardRise .34s cubic-bezier(.2,.7,.2,1) both; transition: transform .16s cubic-bezier(.2,.7,.2,1); }
-    .mtnCard:active, .announce:active { transform: scale(.99); }
-    @keyframes cardRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-    .mtnList > *:nth-child(1), .announceList > *:nth-child(1) { animation-delay: .02s; }
-    .mtnList > *:nth-child(2), .announceList > *:nth-child(2) { animation-delay: .07s; }
-    .mtnList > *:nth-child(3), .announceList > *:nth-child(3) { animation-delay: .12s; }
-    .mtnList > *:nth-child(4), .announceList > *:nth-child(4) { animation-delay: .17s; }
-    .mtnList > *:nth-child(n+5), .announceList > *:nth-child(n+5) { animation-delay: .20s; }
-    /* Durum rozeti renk geçişi (Bekleniyor→Bakımda→Yapıldı yumuşasın) */
-    .mtnBadge { transition: background-color .35s ease, color .35s ease; }
+    .mtnCard, .announce { animation: cardRise .45s var(--ease-out) both; }
+    @keyframes cardRise { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+    .mtnList > *:nth-child(2), .announceList > *:nth-child(2) { animation-delay: .05s; }
+    .mtnList > *:nth-child(3), .announceList > *:nth-child(3) { animation-delay: .10s; }
+    .mtnList > *:nth-child(4), .announceList > *:nth-child(4) { animation-delay: .15s; }
+    .mtnList > *:nth-child(n+5), .announceList > *:nth-child(n+5) { animation-delay: .18s; }
 
-    /* ── Sefer öncesi araç kontrolü (DVIR) ──────────────────────── */
-    .inspRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+    /* Sefer öncesi araç kontrolü (DVIR) */
+    .inspRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); }
     .inspRow .nm { font-size: 14px; font-weight: 600; }
     .inspBtns { display: flex; gap: 6px; }
-    .inspBtns button { margin: 0; width: auto; padding: 7px 13px; border-radius: 10px; border: 1px solid var(--line); background: #0b1220; color: var(--muted); font-weight: 700; font-size: 12px; transition: all .15s; }
-    .inspBtns button.ok { border-color: var(--teal); color: var(--teal); background: rgba(0,245,212,.10); }
-    .inspBtns button.bad { border-color: var(--danger); color: var(--danger); background: rgba(255,93,108,.12); }
+    .inspBtns button { margin: 0; width: auto; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, .04); color: var(--muted); font-weight: 700; font-size: 12px; box-shadow: none; transition: all .2s var(--ease-out); }
+    .inspBtns button::after { display: none; }
+    .inspBtns button.ok { border-color: var(--teal); color: var(--teal); background: rgba(0, 245, 212, .12); }
+    .inspBtns button.bad { border-color: var(--danger); color: var(--danger); background: rgba(255, 93, 108, .12); }
+    #inspNote { margin-top: 12px; font-size: 14px; padding: 12px 14px; }
 
     /* ── Üstten düşen duyuru banner'ı ───────────────────────── */
     .bcastBanner { position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
-      width: calc(100% - 24px); max-width: 500px; background: rgba(18,50,74,.97);
-      border: 1px solid var(--teal); border-left: 4px solid var(--teal); border-radius: 14px; padding: 12px 14px;
-      box-shadow: 0 12px 34px rgba(0,0,0,.55); display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
-      transition: top .45s cubic-bezier(.2,.7,.2,1), opacity .35s ease; }
+      width: calc(100% - 24px); max-width: 496px; padding: 13px 15px; border-radius: 20px;
+      background: rgba(12, 26, 44, .78); backdrop-filter: blur(22px) saturate(180%); -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid rgba(0, 245, 212, .4); box-shadow: inset 3px 0 0 var(--teal), var(--glass-hi), 0 18px 40px -12px rgba(0, 0, 0, .8);
+      display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+      transition: top .55s var(--ease-out), opacity .35s ease; }
     .bcastBanner .ic { color: var(--teal); flex: none; }
     .bcastBanner .ic svg { width: 22px; height: 22px; }
-    .bcastBanner .lab { color: var(--teal); font-size: 10px; text-transform: uppercase; letter-spacing: .8px; }
+    .bcastBanner .lab { color: var(--teal); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; }
     .bcastBanner .t { font-weight: 800; margin-top: 1px; }
     .bcastBanner .b { margin-top: 1px; word-break: break-word; }
+    .bcastBanner.urgent { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi), 0 18px 40px -12px rgba(0, 0, 0, .8); }
+    .bcastBanner.urgent .ic, .bcastBanner.urgent .lab { color: var(--danger); }
 
-    /* ── Alt navigasyon barı ────────────────────────────────── */
-    .bottomNav { position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: 100%; max-width: 520px;
-      display: flex; background: rgba(9,16,26,.94); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-      border-top: 1px solid var(--line); padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); z-index: 50; }
-    .navBtn { flex: 1; width: auto; margin: 0 3px; padding: 6px 0; background: none; border: 0; border-radius: 14px; color: var(--muted);
-      display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; position: relative;
-      transition: color .25s ease, background-color .25s ease, transform .12s ease; }
-    .navBtn svg { width: 24px; height: 24px; transition: transform .28s cubic-bezier(.2, .7, .2, 1); }
-    .navBtn.active { color: var(--teal); background: rgba(0, 245, 212, .10); }
-    .navBtn.active svg { transform: translateY(-1px) scale(1.1); }
-    .navBtn:active { transform: scale(.93); }
-    .navBtn .navBadge { position: absolute; top: -2px; right: calc(50% - 24px); min-width: 17px; height: 17px; padding: 0 4px;
+    /* ── Sıvı cam footer ─────────────────────────────────────── */
+    .bottomNav { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom));
+      width: calc(100% - 24px); max-width: 496px; height: var(--nav-h); z-index: 50;
+      display: flex; align-items: stretch; padding: 7px 6px; border-radius: 28px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03)), rgba(10, 18, 32, .58);
+      backdrop-filter: blur(26px) saturate(190%); -webkit-backdrop-filter: blur(26px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, .14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -10px 22px rgba(0, 0, 0, .22), 0 22px 44px -14px rgba(0, 0, 0, .85); }
+    .bottomNav::before { /* göstergeyle birlikte kayan cam yansıması */
+      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+      background: radial-gradient(140px 70px at var(--blobx, 50%) 0%, rgba(255, 255, 255, .16), transparent 70%); }
+    .navBlob { position: absolute; left: 0; top: 7px; bottom: 7px; width: 58px; z-index: 0; pointer-events: none; will-change: transform, width; }
+    .navBlob i { position: absolute; inset: 0; border-radius: 21px;
+      background: linear-gradient(180deg, rgba(0, 245, 212, .30), rgba(0, 245, 212, .10));
+      border: 1px solid rgba(0, 245, 212, .38);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), inset 0 -6px 12px rgba(0, 0, 0, .15), 0 0 22px -4px rgba(0, 245, 212, .55); }
+    .navBlob i.jelly, .navOrb.jelly { animation: jelly .6s var(--ease-out); }
+    @keyframes jelly { 0% { transform: scale(1, 1); } 30% { transform: scale(1.14, .86); } 55% { transform: scale(.94, 1.06); } 75% { transform: scale(1.03, .97); } 100% { transform: scale(1, 1); } }
+
+    .navBtn { flex: 1; width: auto; margin: 0; padding: 0; background: none; border: 0; border-radius: 20px; box-shadow: none; z-index: 1;
+      color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      font-size: 10.5px; font-weight: 600; overflow: visible; transition: color .3s ease; }
+    .navBtn::after { display: none; }
+    .navBtn svg { width: 23px; height: 23px; transition: transform .4s var(--ease-out); }
+    .navBtn.active { color: var(--teal); }
+    .navBtn.active svg { transform: translateY(-1px) scale(1.12); }
+    .navBtn:active:not(:disabled) { transform: scale(.9); }
+    .navBtn .navBadge { position: absolute; top: 2px; right: calc(50% - 22px); min-width: 17px; height: 17px; padding: 0 4px;
       border-radius: 999px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 800;
-      display: flex; align-items: center; justify-content: center; border: 2px solid #0b1220; animation: badgePop .28s cubic-bezier(.2, .7, .2, 1); }
-    @keyframes badgePop { from { transform: scale(0); } to { transform: scale(1); } }
+      display: flex; align-items: center; justify-content: center; border: 2px solid #0b1220; animation: badgePop .4s var(--ease-out); }
+    @keyframes badgePop { 0% { transform: scale(0); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+
+    /* Ana sekme: ortada yükseltilmiş sıvı küre */
+    .navBtn.navMain { flex: 1.15; justify-content: flex-end; padding-bottom: 4px; color: var(--text); }
+    .navOrb { width: 58px; height: 58px; margin-top: -30px; border-radius: 50%; display: grid; place-items: center; color: #03211d;
+      background: radial-gradient(120% 120% at 30% 20%, #8cfff1, var(--teal) 42%, var(--teal-deep) 100%);
+      box-shadow: inset 0 2px 1px rgba(255, 255, 255, .55), inset 0 -8px 16px rgba(0, 60, 52, .45),
+        0 10px 24px -6px rgba(0, 0, 0, .7), 0 0 0 5px rgba(10, 18, 32, .65),
+        0 0 calc(var(--main, 1) * 34px) calc(var(--main, 1) * 2px) rgba(0, 245, 212, calc(var(--main, 1) * .55));
+      transform: scale(calc(.92 + var(--main, 1) * .08)); transition: box-shadow .2s; }
+    .navOrb svg { width: 27px; height: 27px; }
+    .navBtn.navMain.active svg { transform: none; }
+    .navBtn.navMain.active { color: var(--teal); }
 
     /* Erişilebilirlik: hareket azaltma tercihinde tüm geçiş/animasyonları kapat. */
     @media (prefers-reduced-motion: reduce) {
@@ -223,6 +361,9 @@
   </style>
 </head>
 <body>
+  <div class="aurora" id="aurora"><i></i><i></i><i></i></div>
+  <div class="grain"></div>
+
   <!-- ── Üstten düşen admin duyurusu ───────────────────────── -->
   <div id="bcastBanner" class="bcastBanner hidden" style="top:-200px;opacity:0">
     <span class="ic"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg></span>
@@ -234,12 +375,19 @@
   </div>
 
   <div class="wrap">
-    <div class="brand"><span class="dot"></span>FleetFlow <small>Sürücü</small><span class="plate platePill" id="platePill"></span></div>
+    <header class="topBar">
+      <span class="logo">F</span>
+      <span class="brandTxt"><b>FleetFlow</b><small>Sürücü</small></span>
+      <span class="platePill" id="platePill"></span>
+    </header>
 
     <!-- ── Giriş ─────────────────────────────────────────────── -->
     <section id="loginView" class="card">
-      <h2 style="margin:2px 0 4px">Araca giriş</h2>
-      <p class="note" style="text-align:left;margin:0">Aracın plakası ve şifresiyle giriş yap.</p>
+      <div class="loginHero">
+        <div class="orbBig">F</div>
+        <h2>Araca giriş</h2>
+        <p>Aracın plakası ve şifresiyle giriş yap.</p>
+      </div>
       <label for="plate">Plaka</label>
       <input id="plate" inputmode="text" autocapitalize="characters" autocomplete="off" placeholder="34 ABC 123">
       <label for="password">Şifre</label>
@@ -248,122 +396,148 @@
       <div id="loginErr" class="err"></div>
     </section>
 
-    <!-- ── Takip (sekmeli) ───────────────────────────────────── -->
+    <!-- ── Takip: yatay kaydırmalı sayfalar (ana sekme ortada) ── -->
     <section id="trackView" class="hidden">
+      <div class="pager" id="pager">
 
-      <!-- Sekme: Sürüş -->
-      <div id="tabDrive" class="tabPanel card">
-        <div class="statusRow">
-          <span id="statusPill" class="pill"><span class="beat"></span><span id="statusText">Hazırlanıyor…</span></span>
-          <span id="gpsChip" class="gpsChip"><span class="d"></span><span id="gpsText">GPS —</span></span>
-        </div>
-
-        <!-- Aktif görev kartı (varsa gösterilir) -->
-        <div id="jobCard" class="hidden" style="margin-top:12px;padding:14px;border-radius:16px;border:1px solid var(--line);border-left:3px solid var(--teal);background:#0c1a2b">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div style="font-weight:800;font-size:15px" id="jobCardTitle">—</div>
-            <span id="jobCardBadge" class="mtnBadge PENDING">—</span>
+        <!-- Sayfa: Mesajlar (sol 2) -->
+        <section id="tabMsg" class="tabPanel page fill" aria-label="Mesajlar">
+          <header class="pageHead"><div><div class="eyebrow">Merkez</div><h1>Mesajlar</h1></div></header>
+          <div class="card chatCard">
+            <div id="msgList" class="msgList"><div class="note" style="text-align:left">Merkezle mesajlaşman burada görünür.</div></div>
+            <div id="replies" class="replies"></div>
+            <div class="compose">
+              <input id="msgInput" autocomplete="off" placeholder="Merkeze mesaj yaz…" maxlength="500">
+              <button id="msgMic" title="Sesli mesaj — bas / durdur" aria-label="Sesli mesaj">🎤</button>
+              <button id="msgSend" aria-label="Gönder"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3.4 20.4 20.85 12.9a1 1 0 0 0 0-1.8L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button>
+            </div>
           </div>
-          <div class="note" style="text-align:left;margin:4px 0 0" id="jobCardSub">—</div>
-          <a id="jobNavBtn" href="#" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;padding:11px;border-radius:12px;background:rgba(0,245,212,.10);border:1px solid var(--teal);color:var(--teal);font-weight:800;text-decoration:none">🧭 Yol tarifi</a>
-          <div class="mtnActions" style="margin-top:8px">
-            <button data-jst="EN_ROUTE">Yola çıktım</button>
-            <button data-jst="ARRIVED">Vardım</button>
-            <button data-jst="DONE">Tamamla</button>
+        </section>
+
+        <!-- Sayfa: Harita (sol 1) -->
+        <section id="tabMap" class="tabPanel page fill" aria-label="Harita">
+          <header class="pageHead"><div><div class="eyebrow">Konumun</div><h1>Harita</h1></div></header>
+          <div class="card mapCard">
+            <div id="map"></div>
+            <div class="mapOverlay">
+              <div class="chip glassChip" id="mapSpeedChip"><div class="k">Hız</div><div class="v"><span id="mapSpeed">–</span></div></div>
+              <div class="chip glassChip"><div class="k">Limit</div><div class="v"><span id="mapLimit">–</span></div></div>
+            </div>
+            <div class="mapZoom">
+              <button id="mapZoomIn" aria-label="Yakınlaştır">+</button>
+              <button id="mapZoomOut" aria-label="Uzaklaştır">−</button>
+            </div>
+            <button class="mapRecenter" id="mapRecenter" title="Konumuma dön"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg></button>
+            <button id="mapNavBtn" style="display:none">🧭 Navigasyonu aç</button>
+            <div class="tripSummary glassChip">
+              <div><div class="k">Bugün</div><div class="v"><span id="tripDist">0.0</span> km</div></div>
+              <div><div class="k">Süre</div><div class="v" id="tripDur">0dk</div></div>
+              <div><div class="k">Durak</div><div class="v" id="tripStops">0</div></div>
+            </div>
           </div>
-        </div>
+        </section>
 
-        <div id="permBanner" class="hidden" style="margin-top:12px;padding:12px 14px;border-radius:12px;border:1px solid var(--danger);background:rgba(255,93,108,.10)">
-          <div style="font-weight:700;color:var(--danger)">Konum izni gerekli</div>
-          <div style="color:var(--muted);font-size:13px;margin-top:3px">Sürüşü paylaşmak için tarayıcı/telefon ayarlarından bu siteye konum erişimi ver, sonra "Tekrar dene"ye bas.</div>
-          <button id="permRetry" style="margin-top:10px">Konuma izin ver / Tekrar dene</button>
-        </div>
+        <!-- Sayfa: Sürüş (ANA — ortada) -->
+        <section id="tabDrive" class="tabPanel page" aria-label="Sürüş">
+          <header class="pageHead"><div><div class="eyebrow">Canlı takip</div><h1>Sürüş</h1></div></header>
+          <div class="card">
+            <div class="statusRow">
+              <span id="statusPill" class="pill"><span class="beat"></span><span id="statusText">Hazırlanıyor…</span></span>
+              <span id="gpsChip" class="gpsChip"><span class="d"></span><span id="gpsText">GPS —</span></span>
+            </div>
 
-        <div class="grid">
-          <div class="metric" id="speedTile"><div class="k">Hız</div><div class="v"><span id="mSpeed">–</span><span class="u"> km/s</span></div><div class="k" id="mLimit" style="margin-top:6px;color:var(--muted)">Limit: –</div></div>
-          <div class="metric"><div class="k">GPS doğruluğu</div><div class="v"><span id="mAcc">–</span><span class="u"> m</span></div></div>
-          <div class="metric"><div class="k">Gönderilen</div><div class="v" id="mSent">0</div></div>
-          <div class="metric"><div class="k">Bekleyen (çevrimdışı)</div><div class="v" id="mQueued">0</div></div>
-        </div>
-        <p id="hint" class="note" style="margin-top:14px"></p>
-        <button id="stopBtn" class="ghost">Sürüşü bitir</button>
+            <!-- Aktif görev kartı (varsa gösterilir) -->
+            <div id="jobCard" class="jobCard hidden">
+              <div class="h">
+                <div class="ttl" id="jobCardTitle">—</div>
+                <span id="jobCardBadge" class="mtnBadge PENDING">—</span>
+              </div>
+              <div class="sub" id="jobCardSub">—</div>
+              <a id="jobNavBtn" class="navLink" href="#" target="_blank" rel="noopener">🧭 Yol tarifi</a>
+              <div class="mtnActions" style="margin-top:8px">
+                <button data-jst="EN_ROUTE">Yola çıktım</button>
+                <button data-jst="ARRIVED">Vardım</button>
+                <button data-jst="DONE">Tamamla</button>
+              </div>
+            </div>
+
+            <div id="permBanner" class="permBox hidden">
+              <div class="t">Konum izni gerekli</div>
+              <div class="d">Sürüşü paylaşmak için tarayıcı/telefon ayarlarından bu siteye konum erişimi ver, sonra "Tekrar dene"ye bas.</div>
+              <button id="permRetry" style="margin-top:10px">Konuma izin ver / Tekrar dene</button>
+            </div>
+
+            <div class="speedHero" id="speedTile">
+              <div class="gauge">
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <defs><linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#5bffe9"/><stop offset=".6" stop-color="#00f5d4"/><stop offset="1" stop-color="#7c5cff"/>
+                  </linearGradient></defs>
+                  <circle class="track" cx="60" cy="60" r="52"/>
+                  <circle class="arc" id="speedArc" cx="60" cy="60" r="52"/>
+                </svg>
+                <div class="readout"><div class="v" id="mSpeed">–</div><div class="u">km/s</div></div>
+              </div>
+              <div class="speedSide">
+                <div><div class="k">Hız limiti</div><div class="lim" id="mLimit">Limit: –</div></div>
+                <div><div class="k">GPS doğruluğu</div><div class="lim"><span id="mAcc">–</span> <span class="note">m</span></div></div>
+              </div>
+            </div>
+
+            <div class="grid">
+              <div class="metric"><div class="k">Gönderilen</div><div class="v" id="mSent">0</div></div>
+              <div class="metric"><div class="k">Bekleyen</div><div class="v" id="mQueued">0</div></div>
+              <div class="metric"><div class="k">Bağlantı</div><div class="v" id="mNet" style="font-size:15px;margin-top:9px">—</div></div>
+            </div>
+            <p id="hint" class="note" style="margin-top:14px"></p>
+            <button id="stopBtn" class="danger">Sürüşü bitir</button>
+          </div>
+          <p class="note" style="margin-top:14px">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
+        </section>
+
+        <!-- Sayfa: Duyurular (sağ 1) -->
+        <section id="tabAnnounce" class="tabPanel page" aria-label="Duyurular">
+          <header class="pageHead"><div><div class="eyebrow">Merkez</div><h1>Duyurular</h1></div></header>
+          <div id="announceList" class="announceList"><div class="note" style="text-align:left">Henüz duyuru yok.</div></div>
+        </section>
+
+        <!-- Sayfa: Bakım (sağ 2) -->
+        <section id="tabMaintenance" class="tabPanel page" aria-label="Bakım">
+          <header class="pageHead"><div><div class="eyebrow">Araç</div><h1>Bakım</h1></div></header>
+          <div class="stack">
+            <div id="mtnList" class="mtnList"><div class="note" style="text-align:left">Bakım bilgisi yükleniyor…</div></div>
+            <div class="card">
+              <div class="sectionLabel">Sefer öncesi araç kontrolü</div>
+              <div id="inspList"></div>
+              <input id="inspNote" placeholder="Not (opsiyonel — kusur açıklaması)" maxlength="500">
+              <button id="inspSubmit" style="margin-top:12px">Kontrolü gönder</button>
+              <div id="inspResult" class="note" style="text-align:left;margin-top:8px"></div>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <!-- Sekme: Harita -->
-      <div id="tabMap" class="tabPanel mapCard card hidden">
-        <div id="map"></div>
-        <div class="mapOverlay">
-          <div class="chip" id="mapSpeedChip"><div class="k">Hız</div><div class="v"><span id="mapSpeed">–</span></div></div>
-          <div class="chip"><div class="k">Limit</div><div class="v"><span id="mapLimit">–</span></div></div>
-        </div>
-        <div class="mapZoom">
-          <button id="mapZoomIn" aria-label="Yakınlaştır">+</button>
-          <button id="mapZoomOut" aria-label="Uzaklaştır">−</button>
-        </div>
-        <button class="mapRecenter" id="mapRecenter" title="Konumuma dön"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg></button>
-        <button id="mapNavBtn" style="display:none;position:absolute;left:12px;bottom:12px;z-index:5;margin:0;width:auto;padding:11px 16px;border-radius:14px;background:var(--teal);color:#04211c;border:0;font-weight:800;font-size:14px;box-shadow:0 6px 18px rgba(0,0,0,.4)">🧭 Navigasyonu aç</button>
-        <div class="tripSummary">
-          <div><div class="k">Bugün</div><div class="v"><span id="tripDist">0.0</span> km</div></div>
-          <div><div class="k">Süre</div><div class="v" id="tripDur">0dk</div></div>
-          <div><div class="k">Durak</div><div class="v" id="tripStops">0</div></div>
-        </div>
-      </div>
-
-      <!-- Sekme: Mesajlar -->
-      <div id="tabMsg" class="tabPanel card hidden">
-        <div class="sectionLabel">Merkez ile mesajlaşma</div>
-        <div id="msgList" class="msgList"><div class="note" style="text-align:left">Merkezle mesajlaşman burada görünür.</div></div>
-        <div id="replies" class="replies"></div>
-        <div class="compose">
-          <input id="msgInput" autocomplete="off" placeholder="Merkeze mesaj yaz…" maxlength="500">
-          <button id="msgMic" title="Sesli mesaj — bas / durdur">🎤</button>
-          <button id="msgSend">Gönder</button>
-        </div>
-      </div>
-
-      <!-- Sekme: Duyurular -->
-      <div id="tabAnnounce" class="tabPanel card hidden">
-        <div class="sectionLabel">Merkez duyuruları</div>
-        <div id="announceList" class="announceList"><div class="note" style="text-align:left">Henüz duyuru yok.</div></div>
-      </div>
-
-      <!-- Sekme: Bakım -->
-      <div id="tabMaintenance" class="tabPanel card hidden">
-        <div class="sectionLabel">Aracın bakımları</div>
-        <div id="mtnList" class="mtnList"><div class="note" style="text-align:left">Bakım bilgisi yükleniyor…</div></div>
-
-        <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:14px">
-          <div class="sectionLabel">Sefer öncesi araç kontrolü</div>
-          <div id="inspList"></div>
-          <input id="inspNote" placeholder="Not (opsiyonel — kusur açıklaması)" maxlength="500"
-                 style="width:100%;margin-top:10px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:#0b1220;color:var(--text);font-size:14px">
-          <button id="inspSubmit" style="margin-top:10px">Kontrolü gönder</button>
-          <div id="inspResult" class="note" style="text-align:left;margin-top:8px"></div>
-        </div>
-      </div>
-
-      <!-- Alt navigasyon -->
+      <!-- Alt navigasyon: sıvı cam; sıralama sayfalarla aynı (ana sekme ortada) -->
       <nav class="bottomNav" id="bottomNav">
-        <button class="navBtn active" data-tab="tabDrive">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></svg>
-          Sürüş</button>
-        <button class="navBtn" data-tab="tabMap">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
-          Harita</button>
-        <button class="navBtn" data-tab="tabMsg">
+        <span class="navBlob" id="navBlob"><i></i></span>
+        <button class="navBtn" data-tab="tabMsg" aria-label="Mesajlar">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
           Mesajlar</button>
-        <button class="navBtn" data-tab="tabAnnounce">
+        <button class="navBtn" data-tab="tabMap" aria-label="Harita">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
+          Harita</button>
+        <button class="navBtn navMain active" data-tab="tabDrive" aria-label="Sürüş">
+          <span class="navOrb" id="navOrb"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></svg></span>
+          Sürüş</button>
+        <button class="navBtn" data-tab="tabAnnounce" aria-label="Duyurular">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg>
           <span id="announceBadge" class="navBadge hidden">0</span>
           Duyurular</button>
-        <button class="navBtn" data-tab="tabMaintenance">
+        <button class="navBtn" data-tab="tabMaintenance" aria-label="Bakım">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>
           <span id="mtnBadge" class="navBadge hidden">0</span>
           Bakım</button>
       </nav>
-
-      <p class="note" style="margin-top:10px">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
     </section>
   </div>
   <script src="/driver.js"></script>
