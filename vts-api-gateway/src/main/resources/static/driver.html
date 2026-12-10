@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#060b14">
+  <meta name="theme-color" content="#05060a">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FleetFlow">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/driver-icon.svg">
   <title>FleetFlow Sürücü</title>
@@ -13,345 +17,401 @@
   <link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
+    /* ═════════════════════════════════════════════════════════════════════
+       Tasarım sistemi — iOS koyu mod paletiyle hizalı.
+       Yüzeyler nötr (hafif soğuk) gri; renk yalnızca vurgu ve durum için.
+       Her sayfanın kendi vurgu rengi (--accent-rgb) var; footer ve arka plan
+       ışığı kaydırırken bu renkler arasında akıcı geçiş yapar (driver.js).
+       ═════════════════════════════════════════════════════════════════════ */
     :root {
-      --bg: #060b14; --bg-2: #0a1426;
-      --panel: rgba(16, 27, 44, .78);
-      --inset: rgba(4, 10, 20, .5);
-      --stroke: rgba(255, 255, 255, .10); --stroke-2: rgba(255, 255, 255, .18);
-      --line: rgba(0, 245, 212, .18);
-      --teal: #00f5d4; --teal-dim: #0bbfa8; --teal-deep: #06786b; --violet: #7c5cff; --sky: #38bdf8;
-      --text: #eaf4f2; --muted: #8b9db0;
-      --danger: #ff5d6c; --warn: #ffcf5c; --ok: #34d399;
-      --radius: 22px; --nav-h: 74px;
-      --ease-out: cubic-bezier(.22, 1, .36, 1);
-      --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(0, 0, 0, .25);
+      color-scheme: dark;
+      /* Zemin + yüzeyler */
+      --bg: #05060a;
+      --surface: rgba(28, 28, 34, .74);          /* kart */
+      --surface-hi: rgba(44, 44, 52, .62);       /* kart içi yükseltilmiş */
+      --fill: rgba(118, 118, 128, .24);          /* kontrol dolgusu */
+      --fill-2: rgba(118, 118, 128, .14);
+      --sep: rgba(84, 84, 88, .5);               /* ayırıcı çizgi */
+      --rim: rgba(255, 255, 255, .09);           /* cam kenar ışığı */
+      /* Metin (iOS label hiyerarşisi) */
+      --label: #f5f5f7;
+      --label-2: rgba(235, 235, 245, .62);
+      --label-3: rgba(235, 235, 245, .32);
+      /* Sistem durum renkleri (iOS dark) */
+      --red: #ff453a; --orange: #ff9f0a; --yellow: #ffd60a; --green: #30d158;
+      /* Marka */
+      --brand: #2ce5c4; --brand-rgb: 44, 229, 196; --brand-deep: #0b9c85;
+      --accent-rgb: var(--brand-rgb);
+      /* Eski adlar — driver.js'teki satır içi stiller bunlara başvuruyor */
+      --teal: var(--brand); --text: var(--label); --muted: var(--label-2);
+      --danger: var(--red); --warn: var(--yellow); --ok: var(--green);
+      --panel: rgba(28, 28, 34, .92); --line: var(--rim); --inset: var(--fill-2);
+
+      --r-lg: 24px; --r-md: 16px; --r-sm: 12px;
+      --nav-h: 72px;
+      --spring: cubic-bezier(.32, 1.25, .5, 1);   /* hafif yaylanan */
+      --ease: cubic-bezier(.22, 1, .36, 1);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
+      --font-num: ui-rounded, "SF Pro Rounded", -apple-system, Inter, sans-serif;
     }
+    /* Sayfa vurguları — tek kaynak burası; JS footer geçişi için buradan okur. */
+    #tabMsg         { --accent-rgb: 100, 160, 255; }   /* gökyüzü mavisi */
+    #tabMap         { --accent-rgb: 64, 214, 150; }    /* nane yeşili   */
+    #tabDrive       { --accent-rgb: var(--brand-rgb); } /* marka turkuaz */
+    #tabAnnounce    { --accent-rgb: 168, 144, 255; }   /* lavanta       */
+    #tabMaintenance { --accent-rgb: 255, 184, 76; }    /* kehribar      */
+
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; }
     body {
-      background: var(--bg); color: var(--text); overflow: hidden;
-      font: 15px/1.45 Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
-      -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1, "cv11" 1;
+      background: var(--bg); color: var(--label); overflow: hidden;
+      font: 16px/1.4 var(--font); letter-spacing: -.01em;
+      -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+      -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility;
     }
+    .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 
-    /* ── Aurora arka plan: yavaş süzülen bulanık ışık lekeleri + pager'a göre paralaks ── */
-    .aurora { position: fixed; inset: -20%; z-index: 0; pointer-events: none;
-      transform: translate3d(calc(var(--pos, 2) * -14px), 0, 0); }
-    .aurora i { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .42; will-change: transform; }
-    .aurora i:nth-child(1) { width: 60vmax; height: 60vmax; left: 5%; top: -5%;
-      background: radial-gradient(circle, rgba(0, 245, 212, .55), transparent 65%); animation: drift1 26s ease-in-out infinite alternate; }
-    .aurora i:nth-child(2) { width: 55vmax; height: 55vmax; right: -5%; top: 25%;
-      background: radial-gradient(circle, rgba(124, 92, 255, .45), transparent 65%); animation: drift2 32s ease-in-out infinite alternate; }
-    .aurora i:nth-child(3) { width: 50vmax; height: 50vmax; left: 15%; bottom: -10%;
-      background: radial-gradient(circle, rgba(56, 189, 248, .35), transparent 65%); animation: drift3 38s ease-in-out infinite alternate; }
-    @keyframes drift1 { to { transform: translate3d(12vmax, 8vmax, 0) scale(1.15); } }
-    @keyframes drift2 { to { transform: translate3d(-14vmax, -6vmax, 0) scale(.9); } }
-    @keyframes drift3 { to { transform: translate3d(8vmax, -10vmax, 0) scale(1.1); } }
-    .grain { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .5;
-      background: radial-gradient(120% 80% at 50% 0%, transparent 40%, rgba(3, 6, 12, .75) 100%); }
+    /* ── Ortam ışığı: sayfa başına bir renk katmanı; JS opaklıkla çapraz geçiş yapar ── */
+    .aurora { position: fixed; inset: -10% -30%; z-index: 0; pointer-events: none;
+      transform: translate3d(calc(var(--pos, 2) * -12px), 0, 0); }
+    .aurora .tint { position: absolute; inset: 0; opacity: 0; will-change: opacity;
+      background:
+        radial-gradient(55% 38% at 50% 0%, rgba(var(--c), .30), transparent 70%),
+        radial-gradient(40% 30% at 85% 45%, rgba(var(--c), .10), transparent 70%); }
+    .aurora .tint[data-tab="tabMsg"]         { --c: 100, 160, 255; }
+    .aurora .tint[data-tab="tabMap"]         { --c: 64, 214, 150; }
+    .aurora .tint[data-tab="tabDrive"]       { --c: 44, 229, 196; opacity: 1; }
+    .aurora .tint[data-tab="tabAnnounce"]    { --c: 168, 144, 255; }
+    .aurora .tint[data-tab="tabMaintenance"] { --c: 255, 184, 76; }
+    .aurora .base { position: absolute; inset: 0;
+      background: radial-gradient(60% 40% at 15% 90%, rgba(120, 100, 255, .10), transparent 70%); }
+    .vignette { position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background: radial-gradient(130% 90% at 50% 10%, transparent 45%, rgba(0, 0, 0, .7) 100%); }
 
     .wrap { position: relative; z-index: 1; height: 100dvh; display: flex; flex-direction: column;
       max-width: 520px; margin: 0 auto; width: 100%;
       padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 
-    /* ── Üst bar ─────────────────────────────────────────────── */
-    .topBar { flex: none; display: flex; align-items: center; gap: 11px; padding: 14px 18px 8px; }
-    .logo { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex: none;
-      font-weight: 800; font-size: 17px; color: #03211d;
-      background: linear-gradient(145deg, #5bffe9, var(--teal) 45%, var(--teal-deep));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 6px 18px -4px rgba(0, 245, 212, .55); }
-    .brandTxt { line-height: 1.1; }
-    .brandTxt b { display: block; font-size: 16px; letter-spacing: -.2px; }
-    .brandTxt small { color: var(--muted); font-size: 11.5px; font-weight: 500; }
-    .platePill { margin-left: auto; font-weight: 800; letter-spacing: 1.2px; font-size: 13px; padding: 7px 12px;
-      border-radius: 12px; background: rgba(255, 255, 255, .06); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
+    /* ── Üst bar (iOS: kaydırınca ortada küçük başlık + ince çizgi) ── */
+    .topBar { position: relative; flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px;
+      border-bottom: .5px solid transparent; transition: border-color .3s, background-color .3s; }
+    .topBar.compact { border-bottom-color: var(--sep); background: rgba(10, 10, 14, .45); }
+    .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none;
+      font-weight: 800; font-size: 15px; color: #032620;
+      background: linear-gradient(150deg, #7af5e0, var(--brand) 50%, var(--brand-deep));
+      box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .7), 0 4px 12px -4px rgba(var(--brand-rgb), .6); }
+    .brandTxt { line-height: 1.1; transition: opacity .25s, transform .35s var(--ease); }
+    .brandTxt b { display: block; font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
+    .brandTxt small { color: var(--label-2); font-size: 12px; }
+    .miniTitle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -30%); opacity: 0;
+      font-size: 16px; font-weight: 600; pointer-events: none; transition: opacity .25s, transform .35s var(--ease); }
+    .topBar.compact .miniTitle { opacity: 1; transform: translate(-50%, -50%); }
+    .topBar.compact .brandTxt { opacity: 0; transform: translateY(-4px); }
+    .platePill { margin-left: auto; font: 600 13px/1 var(--font-num); letter-spacing: .08em; padding: 8px 11px;
+      border-radius: 10px; background: var(--fill-2); box-shadow: inset 0 0 0 .5px var(--rim); }
     .platePill:empty { display: none; }
 
-    /* ── Cam kart ────────────────────────────────────────────── */
-    .card {
-      position: relative; border-radius: var(--radius); padding: 18px;
-      background:
-        linear-gradient(160deg, rgba(22, 36, 58, .82), rgba(10, 18, 32, .7)) padding-box,
-        linear-gradient(150deg, rgba(255, 255, 255, .24), rgba(255, 255, 255, .04) 38%, rgba(0, 245, 212, .22)) border-box;
-      border: 1px solid transparent;
-      box-shadow: var(--glass-hi), 0 24px 50px -24px rgba(0, 0, 0, .75);
-    }
-    label { display: block; color: var(--muted); font-size: 11px; font-weight: 600; margin: 14px 0 7px; text-transform: uppercase; letter-spacing: .8px; }
-    input {
-      width: 100%; padding: 14px 15px; border-radius: 14px; border: 1px solid var(--stroke);
-      background: var(--inset); color: var(--text); font: inherit; font-size: 16px; outline: none;
-      box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35); transition: border-color .2s, box-shadow .25s;
-    }
-    input::placeholder { color: rgba(139, 157, 176, .6); }
-    input:focus { border-color: rgba(0, 245, 212, .55); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35), 0 0 0 4px rgba(0, 245, 212, .12); }
+    /* ── Kart ────────────────────────────────────────────────── */
+    .card { position: relative; border-radius: var(--r-lg); padding: 18px; background: var(--surface);
+      box-shadow: inset 0 0 0 .5px var(--rim), inset 0 1px 0 rgba(255, 255, 255, .06), 0 20px 40px -24px rgba(0, 0, 0, .9);
+      -webkit-backdrop-filter: saturate(150%); }
+    .sectionLabel { color: var(--label-2); font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .02em; margin: 0 4px 8px; }
 
-    /* ── Sıvı butonlar ───────────────────────────────────────── */
+    /* ── Butonlar (iOS dolgulu stil + sıvı dokunma) ─────────── */
     button {
-      position: relative; overflow: hidden; isolation: isolate;
-      width: 100%; margin-top: 18px; padding: 15px; border: 0; border-radius: 16px; cursor: pointer;
-      font: inherit; font-size: 16px; font-weight: 700; color: #03211d; letter-spacing: .1px;
-      background: linear-gradient(180deg, #4dffe6, var(--teal) 40%, var(--teal-dim));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -2px 6px rgba(0, 0, 0, .18), 0 10px 26px -10px rgba(0, 245, 212, .7);
-      transition: transform .22s var(--ease-out), opacity .2s ease, box-shadow .25s; touch-action: manipulation;
+      position: relative; overflow: hidden; isolation: isolate; touch-action: manipulation; cursor: pointer;
+      width: 100%; min-height: 50px; margin-top: 16px; padding: 14px 18px; border: 0; border-radius: 14px;
+      font: 600 17px/1.2 var(--font); letter-spacing: -.02em; color: #04231e;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, 0) 55%), rgb(var(--accent-rgb));
+      box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .45), 0 8px 20px -10px rgba(var(--accent-rgb), .8);
+      transition: transform .35s var(--spring), opacity .2s, background-color .3s, box-shadow .3s;
     }
-    button::after { /* üstten süzülen parlama (specular) */
-      content: ""; position: absolute; inset: 0 0 50% 0; border-radius: inherit; pointer-events: none; z-index: -1;
-      background: linear-gradient(180deg, rgba(255, 255, 255, .28), transparent); opacity: .7; }
-    button:active:not(:disabled) { transform: scale(.965); }
-    button:disabled { opacity: .5; }
-    button.ghost { background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); color: var(--text); box-shadow: var(--glass-hi); }
-    button.ghost::after { opacity: .25; }
-    button.danger { background: rgba(255, 93, 108, .08); border: 1px solid rgba(255, 93, 108, .35); color: #ff8e99; box-shadow: var(--glass-hi); }
+    button:active:not(:disabled) { transform: scale(.96); transition-duration: .12s; }
+    button:disabled { opacity: .45; }
+    button.ghost, button.tinted { background: rgba(var(--accent-rgb), .15); color: rgb(var(--accent-rgb)); box-shadow: none; }
+    button.danger { background: rgba(255, 69, 58, .14); color: var(--red); box-shadow: none; }
     .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
-      background: radial-gradient(circle, rgba(255, 255, 255, .45), rgba(255, 255, 255, .12) 45%, transparent 70%);
-      transform: scale(0); animation: ripple .65s var(--ease-out) forwards; }
+      background: radial-gradient(circle, rgba(255, 255, 255, .35), rgba(255, 255, 255, .08) 50%, transparent 70%);
+      transform: scale(0); animation: ripple .6s var(--ease) forwards; }
     @keyframes ripple { to { transform: scale(1); opacity: 0; } }
 
-    .err { color: var(--danger); min-height: 18px; font-size: 13px; margin-top: 10px; }
+    .err { color: var(--red); min-height: 18px; font-size: 13px; margin-top: 10px; text-align: center; }
     .hidden { display: none !important; }
-    .note { color: var(--muted); font-size: 12px; text-align: center; }
-    a.small { color: var(--teal-dim); font-size: 12px; }
+    .note { color: var(--label-2); font-size: 13px; text-align: center; }
+    a.small { color: var(--brand); font-size: 12px; }
+    svg.ic { width: 20px; height: 20px; flex: none; }
 
-    /* ── Giriş ───────────────────────────────────────────────── */
-    #loginView { margin: auto 16px; padding: 26px 22px 22px; animation: rise .6s var(--ease-out) both; }
-    .loginHero { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 6px; }
-    .loginHero .orbBig { width: 74px; height: 74px; border-radius: 24px; display: grid; place-items: center; margin-bottom: 14px;
-      font-size: 34px; font-weight: 800; color: #03211d;
-      background: linear-gradient(145deg, #7cfff0, var(--teal) 45%, var(--teal-deep));
-      box-shadow: inset 0 2px 0 rgba(255, 255, 255, .6), inset 0 -6px 14px rgba(0, 0, 0, .25), 0 18px 40px -10px rgba(0, 245, 212, .65);
-      animation: floaty 5s ease-in-out infinite; }
-    .loginHero h2 { margin: 0; font-size: 24px; letter-spacing: -.4px; }
-    .loginHero p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
-    @keyframes floaty { 50% { transform: translateY(-6px) rotate(-2deg); } }
-    @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
+    /* ── Giriş (iOS gruplanmış form) ────────────────────────── */
+    #loginView { margin: auto 16px; padding: 30px 18px 20px; animation: rise .7s var(--ease) both; }
+    .loginHero { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 26px; }
+    .appIcon { width: 84px; height: 84px; border-radius: 22px; display: grid; place-items: center; margin-bottom: 18px;
+      font-size: 40px; font-weight: 800; color: #032620;
+      background: linear-gradient(150deg, #8ef8e6, var(--brand) 48%, var(--brand-deep));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -10px 20px rgba(0, 60, 52, .35), 0 20px 40px -14px rgba(var(--brand-rgb), .7);
+      animation: floaty 6s ease-in-out infinite; }
+    .loginHero h2 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.03em; }
+    .loginHero p { margin: 6px 0 0; color: var(--label-2); font-size: 15px; }
+    @keyframes floaty { 50% { transform: translateY(-5px); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(20px) scale(.97); } to { opacity: 1; transform: none; } }
+    .group { border-radius: 14px; background: var(--surface-hi); box-shadow: inset 0 0 0 .5px var(--rim); overflow: hidden; }
+    .group .row { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 52px; position: relative; }
+    .group .row + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--sep); }
+    .group .row span { width: 64px; flex: none; font-size: 16px; color: var(--label); }
+    .group .row input { flex: 1; background: none; border: 0; box-shadow: none; padding: 15px 0; border-radius: 0; }
+    .group .row input:focus { box-shadow: none; }
+    .group:focus-within { box-shadow: inset 0 0 0 .5px var(--rim), 0 0 0 3px rgba(var(--brand-rgb), .25); transition: box-shadow .25s; }
 
-    /* ── Pager (Instagram tarzı yatay sayfalar) ─────────────── */
+    input {
+      width: 100%; padding: 14px 16px; border-radius: 12px; border: 0; outline: none;
+      background: var(--fill-2); color: var(--label); font: 400 17px/1.2 var(--font); letter-spacing: -.02em;
+      box-shadow: inset 0 0 0 .5px var(--rim); transition: box-shadow .25s;
+    }
+    input::placeholder { color: var(--label-3); }
+    input:focus { box-shadow: inset 0 0 0 .5px var(--rim), 0 0 0 3px rgba(var(--accent-rgb), .3); }
+
+    /* ── Pager ───────────────────────────────────────────────── */
     #trackView { position: relative; flex: 1; min-height: 0; }
     .pager { position: absolute; inset: 0; overflow: hidden; touch-action: pan-y; }
     .pager.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
     .page { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; visibility: hidden;
-      padding: 4px 16px calc(var(--nav-h) + 30px + env(safe-area-inset-bottom));
+      padding: 0 16px calc(var(--nav-h) + 32px + env(safe-area-inset-bottom));
       -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
-      transform-origin: 50% 40%; will-change: transform, opacity; scrollbar-width: none; }
+      transform-origin: 50% 35%; will-change: transform, opacity; scrollbar-width: none; }
     .page::-webkit-scrollbar { display: none; }
     .page.fill { display: flex; flex-direction: column; overflow: hidden; }
     .page.fill > .card { flex: 1; min-height: 0; }
-    .pageHead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 6px 4px 12px; }
-    .pageHead .eyebrow { color: var(--teal); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; }
-    .pageHead h1 { margin: 2px 0 0; font-size: 28px; line-height: 1.05; letter-spacing: -.8px; font-weight: 800; }
-    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .pageHead { padding: 8px 4px 14px; }
+    .pageHead .eyebrow { color: rgb(var(--accent-rgb)); font-size: 13px; font-weight: 600; letter-spacing: .01em; }
+    .pageHead h1 { margin: 0; font-size: 34px; line-height: 1.1; letter-spacing: -.035em; font-weight: 700; }
+    .stack { display: flex; flex-direction: column; gap: 14px; }
 
     /* ── Sürüş ───────────────────────────────────────────────── */
-    .statusRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; font-weight: 700; font-size: 13px;
-      background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
-    .pill .beat { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); position: relative; }
-    .pill.live .beat { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
-    .pill.live .beat::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--ok); animation: sonar 1.6s var(--ease-out) infinite; }
-    .pill.warnp .beat { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
-    .pill.offp .beat { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
-    @keyframes sonar { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
-    .plate { font-weight: 800; font-size: 20px; letter-spacing: 1px; }
+    .statusRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill, .gpsChip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; background: var(--fill-2); color: var(--label-2);
+      transition: background-color .4s, color .4s; }
+    .pill { color: var(--label); }
+    .pill .beat, .gpsChip .d { width: 8px; height: 8px; border-radius: 50%; background: var(--label-3); position: relative; flex: none;
+      transition: background-color .4s; }
+    .pill.live { background: rgba(48, 209, 88, .14); } .pill.live .beat { background: var(--green); }
+    .pill.live .beat::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--green); animation: sonar 1.8s var(--ease) infinite; }
+    .pill.warnp { background: rgba(255, 214, 10, .12); } .pill.warnp .beat { background: var(--yellow); }
+    .pill.offp { background: rgba(255, 69, 58, .14); } .pill.offp .beat { background: var(--red); }
+    .gpsChip.good { color: var(--green); background: rgba(48, 209, 88, .12); } .gpsChip.good .d { background: var(--green); }
+    .gpsChip.mid { color: var(--yellow); background: rgba(255, 214, 10, .12); } .gpsChip.mid .d { background: var(--yellow); }
+    .gpsChip.low { color: var(--red); background: rgba(255, 69, 58, .12); } .gpsChip.low .d { background: var(--red); }
+    @keyframes sonar { from { transform: scale(.5); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }
+    .plate { font-weight: 700; font-size: 20px; letter-spacing: .04em; }
 
-    .speedHero { display: flex; align-items: center; gap: 16px; margin-top: 14px; padding: 14px;
-      border-radius: 20px; background: var(--inset); border: 1px solid var(--stroke); box-shadow: inset 0 2px 10px rgba(0, 0, 0, .3); }
-    .gauge { position: relative; width: 148px; height: 148px; flex: none; }
+    .speedHero { display: flex; align-items: center; gap: 18px; margin-top: 16px; padding: 16px;
+      border-radius: 20px; background: var(--surface-hi); box-shadow: inset 0 0 0 .5px var(--rim);
+      transition: box-shadow .4s, background-color .4s; }
+    .gauge { position: relative; width: 144px; height: 144px; flex: none; }
     .gauge svg { width: 100%; height: 100%; transform: rotate(135deg); overflow: visible; }
-    .gauge circle { fill: none; stroke-width: 9; stroke-linecap: round; }
-    .gauge .track { stroke: rgba(255, 255, 255, .07); stroke-dasharray: 245 400; }
-    .gauge .arc { stroke: url(#gaugeGrad); stroke-dasharray: 0 400; opacity: 0; filter: drop-shadow(0 0 6px rgba(0, 245, 212, .55));
-      transition: stroke-dasharray .7s var(--ease-out), stroke .3s; }
+    .gauge circle { fill: none; stroke-width: 10; stroke-linecap: round; }
+    .gauge .track { stroke: rgba(118, 118, 128, .22); stroke-dasharray: 245 400; }
+    .gauge .arc { stroke: url(#gaugeGrad); stroke-dasharray: 0 400; opacity: 0;
+      transition: stroke-dasharray .8s var(--ease), opacity .3s; }
     .gauge .readout { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    .gauge .readout .v { font-size: 44px; font-weight: 800; letter-spacing: -2px; line-height: 1; }
-    .gauge .readout .u { color: var(--muted); font-size: 12px; font-weight: 600; margin-top: 4px; }
-    .speedSide { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-    .speedSide .k { color: var(--muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .7px; }
-    .speedSide .lim { font-size: 15px; font-weight: 700; margin-top: 2px; }
-    .speedHero.over { border-color: rgba(255, 93, 108, .6); box-shadow: inset 0 0 0 1px rgba(255, 93, 108, .4), 0 0 30px -6px rgba(255, 93, 108, .5); }
-    .speedHero.over .arc { stroke: var(--danger); filter: drop-shadow(0 0 8px rgba(255, 93, 108, .8)); }
-    .speedHero.over .v, .speedHero.over #mLimit { color: var(--danger); }
+    .gauge .readout .v { font: 700 46px/1 var(--font-num); letter-spacing: -.04em; transition: color .4s; }
+    .gauge .readout .u { color: var(--label-2); font-size: 13px; font-weight: 500; margin-top: 4px; }
+    .speedSide { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+    .speedSide .k { color: var(--label-2); font-size: 13px; }
+    .speedSide .lim { font: 600 17px/1.2 var(--font-num); margin-top: 2px; transition: color .4s; }
+    .speedHero.over { background: rgba(255, 69, 58, .10); box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .5); }
+    .speedHero.over .arc { stroke: var(--red); }
+    .speedHero.over .v, .speedHero.over #mLimit { color: var(--red); }
 
-    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
-    .metric { background: var(--inset); border: 1px solid var(--stroke); border-radius: 16px; padding: 12px; box-shadow: inset 0 2px 8px rgba(0, 0, 0, .25); }
-    .metric .k { color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
-    .metric .v { font-size: 22px; font-weight: 800; margin-top: 4px; letter-spacing: -.5px; }
-    .metric .u { color: var(--muted); font-size: 12px; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+    .metric { background: var(--surface-hi); border-radius: var(--r-md); padding: 12px 13px; box-shadow: inset 0 0 0 .5px var(--rim); }
+    .metric .k { color: var(--label-2); font-size: 12px; }
+    .metric .v { font: 700 24px/1.1 var(--font-num); margin-top: 6px; letter-spacing: -.03em; }
+    .metric .v.sm { font: 600 15px/1.2 var(--font); margin-top: 9px; transition: color .4s; }
 
-    .jobCard { margin-top: 14px; padding: 14px; border-radius: 18px; border: 1px solid var(--line); background: var(--inset);
-      box-shadow: inset 3px 0 0 var(--teal), inset 0 2px 8px rgba(0, 0, 0, .25); }
+    .jobCard { margin-top: 16px; padding: 14px; border-radius: 18px; background: rgba(var(--accent-rgb), .08);
+      box-shadow: inset 0 0 0 .5px rgba(var(--accent-rgb), .35); }
     .jobCard .h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .jobCard .ttl { font-weight: 800; font-size: 15px; }
-    .navLink { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; padding: 11px; border-radius: 14px;
-      background: rgba(0, 245, 212, .10); border: 1px solid rgba(0, 245, 212, .45); color: var(--teal); font-weight: 800; text-decoration: none; }
-    .permBox { margin-top: 14px; padding: 13px 14px; border-radius: 16px; border: 1px solid rgba(255, 93, 108, .5); background: rgba(255, 93, 108, .08); }
-    .permBox .t { font-weight: 700; color: var(--danger); }
-    .permBox .d { color: var(--muted); font-size: 13px; margin-top: 3px; }
-
-    /* GPS kalite mikro-göstergesi */
-    .gpsChip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px;
-      font-size: 12px; font-weight: 700; border: 1px solid var(--stroke); background: rgba(255, 255, 255, .04); color: var(--muted); }
-    .gpsChip .d { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-    .gpsChip.good { color: var(--ok); border-color: rgba(52, 211, 153, .4); } .gpsChip.good .d { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-    .gpsChip.mid { color: var(--warn); border-color: rgba(255, 207, 92, .4); } .gpsChip.mid .d { background: var(--warn); }
-    .gpsChip.low { color: var(--danger); border-color: rgba(255, 93, 108, .4); } .gpsChip.low .d { background: var(--danger); }
+    .jobCard .ttl { font-weight: 700; font-size: 17px; }
+    .navLink { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 12px; padding: 13px; border-radius: 12px;
+      background: rgba(var(--accent-rgb), .16); color: rgb(var(--accent-rgb)); font-weight: 600; text-decoration: none;
+      transition: transform .35s var(--spring); }
+    .navLink:active { transform: scale(.97); }
+    .permBox { margin-top: 16px; padding: 14px; border-radius: 18px; background: rgba(255, 69, 58, .10); box-shadow: inset 0 0 0 .5px rgba(255, 69, 58, .4); }
+    .permBox .t { font-weight: 600; color: var(--red); }
+    .permBox .d { color: var(--label-2); font-size: 14px; margin-top: 3px; }
 
     /* ── Harita ──────────────────────────────────────────────── */
     .mapCard { padding: 0; overflow: hidden; }
-    #map { position: absolute; inset: 0; width: 100%; height: 100%; background: #0a1424; z-index: 0; border-radius: inherit; }
-    .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.92) saturate(.65); }
-    .leaflet-container { background: #0a1424; font: inherit; }
-    .glassChip { background: rgba(8, 14, 26, .62); border: 1px solid rgba(255, 255, 255, .14); border-radius: 16px;
-      backdrop-filter: blur(16px) saturate(170%); -webkit-backdrop-filter: blur(16px) saturate(170%);
-      box-shadow: var(--glass-hi), 0 10px 24px -10px rgba(0, 0, 0, .7); }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; background: #0d0f14; z-index: 0; border-radius: inherit; }
+    .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.88) contrast(.9) saturate(.45); }
+    .leaflet-container { background: #0d0f14; font: inherit; }
+    .glassChip, .mapRecenter, .mapZoom button {
+      background: rgba(30, 30, 36, .6); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .16), 0 8px 20px -8px rgba(0, 0, 0, .7);
+      -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); }
+    .glassChip { border-radius: 14px; }
     .mapOverlay { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 8px; }
-    .mapOverlay .chip { padding: 8px 13px; }
-    .mapOverlay .chip .k, .tripSummary .k { color: var(--muted); font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
-    .mapOverlay .chip .v { font-weight: 800; font-size: 19px; }
-    .mapOverlay .chip.over { border-color: var(--danger); } .mapOverlay .chip.over .v { color: var(--danger); }
-    .tripSummary { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; gap: 16px; padding: 9px 14px; }
-    .tripSummary .v { font-weight: 800; font-size: 15px; }
-    .mapRecenter, .mapZoom button { width: 46px; height: 46px; margin: 0; padding: 0; border-radius: 15px; color: var(--teal);
-      display: flex; align-items: center; justify-content: center; background: rgba(8, 14, 26, .62); border: 1px solid rgba(255, 255, 255, .14);
-      backdrop-filter: blur(16px) saturate(170%); -webkit-backdrop-filter: blur(16px) saturate(170%); box-shadow: var(--glass-hi); }
+    .mapOverlay .chip { padding: 8px 13px; min-width: 64px; }
+    .mapOverlay .chip .k, .tripSummary .k { color: var(--label-2); font-size: 11px; }
+    .mapOverlay .chip .v { font: 700 20px/1.15 var(--font-num); }
+    .mapOverlay .chip.over { box-shadow: inset 0 0 0 1px var(--red); } .mapOverlay .chip.over .v { color: var(--red); }
+    .tripSummary { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; gap: 18px; padding: 9px 14px; }
+    .tripSummary .v { font: 600 15px/1.2 var(--font-num); }
+    .mapRecenter, .mapZoom button { width: 46px; height: 46px; min-height: 0; margin: 0; padding: 0; border-radius: 14px; color: rgb(var(--accent-rgb));
+      display: flex; align-items: center; justify-content: center; }
     .mapRecenter { position: absolute; right: 12px; bottom: 12px; z-index: 5; }
-    .mapRecenter svg { width: 24px; height: 24px; }
+    .mapRecenter svg { width: 22px; height: 22px; }
     .mapZoom { position: absolute; right: 12px; bottom: 68px; z-index: 5; display: flex; flex-direction: column; gap: 6px; }
-    .mapZoom button { font-size: 26px; font-weight: 700; line-height: 1; }
-    #mapNavBtn { position: absolute; left: 12px; bottom: 70px; z-index: 5; margin: 0; width: auto; padding: 11px 16px; border-radius: 15px; font-size: 14px; }
+    .mapZoom button { font: 500 24px/1 var(--font); }
+    #mapNavBtn { position: absolute; left: 12px; bottom: 70px; z-index: 5; margin: 0; width: auto; min-height: 44px; padding: 10px 16px; font-size: 15px;
+      display: inline-flex; align-items: center; gap: 7px; }
 
-    /* ── Mesajlaşma ──────────────────────────────────────────── */
+    /* ── Mesajlaşma (iMessage benzeri) ──────────────────────── */
     .chatCard { display: flex; flex-direction: column; padding: 14px; }
-    .msgList { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding: 2px 2px 6px;
-      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    .msgList { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding: 2px 2px 8px;
+      -webkit-overflow-scrolling: touch; overscroll-behavior: contain; scrollbar-width: none; }
     /* WhatsApp gibi: gelen (Merkez) solda, kendi mesajın (Sen) sağda. */
-    .msg { max-width: 82%; align-self: flex-start; padding: 9px 13px; border-radius: 18px 18px 18px 6px;
-      background: rgba(255, 255, 255, .07); border: 1px solid var(--stroke); box-shadow: var(--glass-hi);
-      animation: bubble .38s var(--ease-out) both; transform-origin: 0 100%; }
-    .msg .cat { color: var(--teal-dim); font-size: 10px; font-weight: 600; }
-    .msg .body { margin-top: 2px; word-break: break-word; }
-    .msg.me { align-self: flex-end; border-radius: 18px 18px 6px 18px; transform-origin: 100% 100%;
-      background: linear-gradient(160deg, rgba(0, 245, 212, .28), rgba(0, 160, 140, .16)); border-color: rgba(0, 245, 212, .3); }
-    .msg.me .cat { color: var(--teal); text-align: right; }
-    @keyframes bubble { from { opacity: 0; transform: scale(.85) translateY(6px); } to { opacity: 1; transform: none; } }
+    .msg { max-width: 80%; align-self: flex-start; padding: 8px 13px; border-radius: 19px 19px 19px 6px;
+      background: rgba(118, 118, 128, .26); animation: bubble .45s var(--spring) both; transform-origin: 0 100%; }
+    .msg .cat { color: var(--label-2); font-size: 11px; font-weight: 500; }
+    .msg .body { margin-top: 1px; font-size: 16px; word-break: break-word; }
+    .msg.me { align-self: flex-end; border-radius: 19px 19px 6px 19px; transform-origin: 100% 100%; color: #fff;
+      background: linear-gradient(180deg, rgb(110, 168, 255), rgb(70, 132, 245)); }
+    .msg.me .cat { color: rgba(255, 255, 255, .75); text-align: right; }
+    @keyframes bubble { from { opacity: 0; transform: scale(.8) translateY(8px); } to { opacity: 1; transform: none; } }
     .replies { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; scrollbar-width: none; flex: none; }
     .replies::-webkit-scrollbar { display: none; }
-    .replies button { width: auto; flex: none; margin-top: 0; padding: 10px 14px; font-size: 13.5px; font-weight: 600; border-radius: 999px;
-      background: rgba(255, 255, 255, .06); color: var(--text); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); white-space: nowrap; }
+    .replies button { width: auto; flex: none; min-height: 36px; margin-top: 0; padding: 8px 14px; font-size: 14px; font-weight: 500; border-radius: 999px;
+      background: rgba(var(--accent-rgb), .14); color: rgb(var(--accent-rgb)); box-shadow: none; white-space: nowrap; }
     .compose { flex: none; display: flex; gap: 8px; margin-top: 10px; align-items: center; }
-    .compose input { flex: 1; border-radius: 999px; padding: 13px 16px; }
-    .compose button { width: 48px; height: 48px; flex: none; margin-top: 0; padding: 0; border-radius: 50%; font-size: 18px; }
-    #msgMic { background: rgba(255, 255, 255, .06); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
-    .compose button.recording { background: var(--danger); color: #fff; animation: recPulse 1s infinite; }
-    @keyframes recPulse { 50% { box-shadow: 0 0 0 8px rgba(255, 93, 108, .25); } }
-    .audioBtn { display: inline-flex; align-items: center; gap: 6px; background: rgba(0, 245, 212, .14); color: var(--text);
-      border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+    .compose input { flex: 1; border-radius: 999px; padding: 12px 16px; font-size: 16px; }
+    .compose button { width: 44px; height: 44px; min-height: 0; flex: none; margin-top: 0; padding: 0; border-radius: 50%;
+      display: grid; place-items: center; color: #fff; }
+    #msgMic { background: var(--fill); color: var(--label); box-shadow: none; }
+    .compose button.recording { background: var(--red); color: #fff; animation: recPulse 1s infinite; }
+    @keyframes recPulse { 50% { box-shadow: 0 0 0 8px rgba(255, 69, 58, .22); } }
+    .audioBtn { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, .16); color: inherit;
+      border: 0; border-radius: 10px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
 
     /* ── Duyurular ───────────────────────────────────────────── */
     .announceList, .mtnList { display: flex; flex-direction: column; gap: 10px; }
-    .announce { padding: 13px 15px; border-radius: 18px; background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke);
-      box-shadow: inset 3px 0 0 var(--teal), var(--glass-hi); }
-    .announce .t { font-weight: 800; margin-bottom: 3px; }
-    .announce .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
-    .announce.urgent { border-color: rgba(255, 93, 108, .4); box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi); }
-    .announce .sev { display: inline-block; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px;
-      color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: 1px 5px; margin-left: 6px; vertical-align: middle; }
+    .announce { padding: 14px 16px; border-radius: 18px; background: var(--surface); box-shadow: inset 0 0 0 .5px var(--rim); }
+    .announce .t { font-weight: 600; font-size: 17px; margin-bottom: 3px; }
+    .announce .meta { color: var(--label-3); font-size: 12px; margin-top: 8px; }
+    .announce.urgent { background: rgba(255, 69, 58, .09); box-shadow: inset 0 0 0 .5px rgba(255, 69, 58, .45); }
+    .announce .sev { display: inline-block; font-size: 11px; font-weight: 600; color: #fff; background: var(--red);
+      border-radius: 6px; padding: 2px 6px; margin-left: 7px; vertical-align: 2px; }
 
     /* ── Bakım ───────────────────────────────────────────────── */
-    .sectionLabel { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .8px; margin: 0 0 10px; }
-    .mtnCard { padding: 14px; border-radius: 18px; background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); box-shadow: var(--glass-hi); }
-    .mtnCard.due { box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi); }
+    .mtnCard { padding: 15px; border-radius: 18px; background: var(--surface); box-shadow: inset 0 0 0 .5px var(--rim); }
+    .mtnCard.due { box-shadow: inset 0 0 0 .5px rgba(255, 69, 58, .5), inset 3px 0 0 var(--red); }
     .mtnCard .h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .mtnCard .nm { font-weight: 800; font-size: 15px; }
-    .mtnCard .sub, .jobCard .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-    .mtnBadge { font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap;
-      transition: background-color .35s ease, color .35s ease; }
-    .mtnBadge.PENDING { background: rgba(245, 180, 60, .16); color: #f5b43c; }
-    .mtnBadge.IN_PROGRESS { background: rgba(80, 150, 245, .16); color: #6aa8ff; }
-    .mtnBadge.DONE { background: rgba(0, 245, 212, .14); color: var(--teal); }
-    .mtnActions { display: flex; gap: 6px; margin-top: 12px; padding: 4px; border-radius: 14px; background: var(--inset); border: 1px solid var(--stroke); }
-    .mtnActions button { flex: 1; margin: 0; padding: 9px 0; font-size: 12.5px; font-weight: 700; border-radius: 10px;
-      border: 1px solid transparent; background: transparent; color: var(--muted); box-shadow: none;
-      transition: border-color .25s, color .25s, background-color .25s, transform .2s var(--ease-out); }
-    .mtnActions button::after { display: none; }
-    .mtnActions button.on { border-color: rgba(0, 245, 212, .45); color: var(--teal);
-      background: linear-gradient(180deg, rgba(0, 245, 212, .18), rgba(0, 245, 212, .06)); box-shadow: var(--glass-hi); }
+    .mtnCard .nm { font-weight: 600; font-size: 17px; }
+    .mtnCard .sub, .jobCard .sub { color: var(--label-2); font-size: 13px; margin-top: 3px; }
+    .mtnBadge { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+      transition: background-color .4s, color .4s; }
+    .mtnBadge.PENDING { background: rgba(255, 159, 10, .16); color: var(--orange); }
+    .mtnBadge.IN_PROGRESS { background: rgba(100, 160, 255, .16); color: rgb(100, 160, 255); }
+    .mtnBadge.DONE { background: rgba(48, 209, 88, .15); color: var(--green); }
+    /* iOS segment kontrolü */
+    .mtnActions { display: flex; gap: 2px; margin-top: 12px; padding: 2px; border-radius: 10px; background: var(--fill-2); }
+    .mtnActions button { flex: 1; min-height: 34px; margin: 0; padding: 7px 0; font-size: 13px; font-weight: 500; border-radius: 8px;
+      background: transparent; color: var(--label); box-shadow: none; transition: background-color .3s, color .3s, box-shadow .3s, transform .35s var(--spring); }
+    .mtnActions button.on { background: rgba(99, 99, 102, .8); font-weight: 600;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, .25), inset 0 .5px 0 rgba(255, 255, 255, .12); }
 
-    .mtnCard, .announce { animation: cardRise .45s var(--ease-out) both; }
-    @keyframes cardRise { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+    .mtnCard, .announce { animation: cardRise .55s var(--ease) both; }
+    @keyframes cardRise { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
     .mtnList > *:nth-child(2), .announceList > *:nth-child(2) { animation-delay: .05s; }
     .mtnList > *:nth-child(3), .announceList > *:nth-child(3) { animation-delay: .10s; }
     .mtnList > *:nth-child(4), .announceList > *:nth-child(4) { animation-delay: .15s; }
     .mtnList > *:nth-child(n+5), .announceList > *:nth-child(n+5) { animation-delay: .18s; }
 
     /* Sefer öncesi araç kontrolü (DVIR) */
-    .inspRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); }
-    .inspRow .nm { font-size: 14px; font-weight: 600; }
-    .inspBtns { display: flex; gap: 6px; }
-    .inspBtns button { margin: 0; width: auto; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--stroke);
-      background: rgba(255, 255, 255, .04); color: var(--muted); font-weight: 700; font-size: 12px; box-shadow: none; transition: all .2s var(--ease-out); }
-    .inspBtns button::after { display: none; }
-    .inspBtns button.ok { border-color: var(--teal); color: var(--teal); background: rgba(0, 245, 212, .12); }
-    .inspBtns button.bad { border-color: var(--danger); color: var(--danger); background: rgba(255, 93, 108, .12); }
-    #inspNote { margin-top: 12px; font-size: 14px; padding: 12px 14px; }
+    .inspRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; position: relative; }
+    .inspRow + .inspRow::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: .5px; background: var(--sep); }
+    .inspRow .nm { font-size: 16px; }
+    .inspBtns { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill-2); }
+    .inspBtns button { margin: 0; width: auto; min-height: 30px; padding: 5px 13px; border-radius: 7px; background: transparent;
+      color: var(--label-2); font-size: 13px; font-weight: 500; box-shadow: none; transition: background-color .3s, color .3s; }
+    .inspBtns button.ok { background: rgba(48, 209, 88, .2); color: var(--green); font-weight: 600; }
+    .inspBtns button.bad { background: rgba(255, 69, 58, .2); color: var(--red); font-weight: 600; }
+    #inspNote { margin-top: 12px; font-size: 16px; }
 
-    /* ── Üstten düşen duyuru banner'ı ───────────────────────── */
+    /* ── Bildirim banner'ı (iOS bildirim kartı) ─────────────── */
     .bcastBanner { position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
-      width: calc(100% - 24px); max-width: 496px; padding: 13px 15px; border-radius: 20px;
-      background: rgba(12, 26, 44, .78); backdrop-filter: blur(22px) saturate(180%); -webkit-backdrop-filter: blur(22px) saturate(180%);
-      border: 1px solid rgba(0, 245, 212, .4); box-shadow: inset 3px 0 0 var(--teal), var(--glass-hi), 0 18px 40px -12px rgba(0, 0, 0, .8);
-      display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
-      transition: top .55s var(--ease-out), opacity .35s ease; }
-    .bcastBanner .ic { color: var(--teal); flex: none; }
-    .bcastBanner .ic svg { width: 22px; height: 22px; }
-    .bcastBanner .lab { color: var(--teal); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; }
-    .bcastBanner .t { font-weight: 800; margin-top: 1px; }
-    .bcastBanner .b { margin-top: 1px; word-break: break-word; }
-    .bcastBanner.urgent { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger), var(--glass-hi), 0 18px 40px -12px rgba(0, 0, 0, .8); }
-    .bcastBanner.urgent .ic, .bcastBanner.urgent .lab { color: var(--danger); }
+      width: calc(100% - 16px); max-width: 500px; padding: 12px 14px; border-radius: 22px;
+      background: rgba(40, 40, 46, .72); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+      box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .14), 0 20px 40px -12px rgba(0, 0, 0, .8);
+      display: flex; gap: 11px; align-items: flex-start; cursor: pointer;
+      transition: top .6s var(--spring), opacity .35s ease; }
+    .bcastBanner .ic { flex: none; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: #032620;
+      background: linear-gradient(150deg, #8ef8e6, var(--brand) 50%, var(--brand-deep)); }
+    .bcastBanner .ic svg { width: 20px; height: 20px; }
+    .bcastBanner .lab { color: var(--label-2); font-size: 12px; font-weight: 500; }
+    .bcastBanner .t { font-weight: 600; margin-top: 1px; }
+    .bcastBanner .b { margin-top: 1px; font-size: 15px; color: var(--label); word-break: break-word; }
+    .bcastBanner.urgent .ic { background: var(--red); color: #fff; }
+    .bcastBanner.urgent .lab { color: var(--red); }
 
-    /* ── Sıvı cam footer ─────────────────────────────────────── */
-    .bottomNav { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom));
-      width: calc(100% - 24px); max-width: 496px; height: var(--nav-h); z-index: 50;
-      display: flex; align-items: stretch; padding: 7px 6px; border-radius: 28px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03)), rgba(10, 18, 32, .58);
-      backdrop-filter: blur(26px) saturate(190%); -webkit-backdrop-filter: blur(26px) saturate(190%);
-      border: 1px solid rgba(255, 255, 255, .14);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -10px 22px rgba(0, 0, 0, .22), 0 22px 44px -14px rgba(0, 0, 0, .85); }
+    /* ── Sürüş özeti: alttan açılan sayfa (bottom sheet) ───── */
+    .sheetBackdrop { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, .5); display: flex; align-items: flex-end; justify-content: center;
+      animation: fadeIn .3s ease both; }
+    .sheet { width: 100%; max-width: 520px; padding: 10px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 28px 28px 0 0;
+      background: rgba(30, 30, 36, .94); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+      box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .14); text-align: center; animation: sheetUp .55s var(--spring) both; }
+    .sheet .grabber { width: 36px; height: 5px; border-radius: 3px; background: var(--label-3); margin: 0 auto 18px; }
+    .sheet .badge { width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 20px; display: grid; place-items: center; color: #032620;
+      background: linear-gradient(150deg, #8ef8e6, var(--brand) 50%, var(--brand-deep)); box-shadow: 0 14px 30px -12px rgba(var(--brand-rgb), .7); }
+    .sheet .badge svg { width: 32px; height: 32px; }
+    .sheet h3 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+    .sheet p { margin: 4px 0 18px; color: var(--label-2); font-size: 15px; }
+    .sheet .stats { display: flex; gap: 10px; }
+    .sheet .stat { flex: 1; padding: 12px; border-radius: 16px; background: var(--fill-2); }
+    .sheet .stat .v { font: 700 22px/1.1 var(--font-num); }
+    .sheet .stat .k { color: var(--label-2); font-size: 12px; margin-top: 3px; }
+    @keyframes sheetUp { from { transform: translateY(100%); } to { transform: none; } }
+    @keyframes fadeIn { from { opacity: 0; } }
+
+    /* ── Sıvı cam tab bar ────────────────────────────────────── */
+    .bottomNav { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(8px + env(safe-area-inset-bottom));
+      width: calc(100% - 24px); max-width: 480px; height: var(--nav-h); z-index: 50;
+      display: flex; align-items: stretch; padding: 6px; border-radius: 36px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .02)), rgba(22, 22, 28, .55);
+      -webkit-backdrop-filter: blur(28px) saturate(200%); backdrop-filter: blur(28px) saturate(200%);
+      box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .14),
+        0 16px 36px -10px rgba(0, 0, 0, .85), 0 0 50px -20px rgba(var(--accent-rgb), .5); }
     .bottomNav::before { /* göstergeyle birlikte kayan cam yansıması */
       content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-      background: radial-gradient(140px 70px at var(--blobx, 50%) 0%, rgba(255, 255, 255, .16), transparent 70%); }
-    .navBlob { position: absolute; left: 0; top: 7px; bottom: 7px; width: 58px; z-index: 0; pointer-events: none; will-change: transform, width; }
-    .navBlob i { position: absolute; inset: 0; border-radius: 21px;
-      background: linear-gradient(180deg, rgba(0, 245, 212, .30), rgba(0, 245, 212, .10));
-      border: 1px solid rgba(0, 245, 212, .38);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), inset 0 -6px 12px rgba(0, 0, 0, .15), 0 0 22px -4px rgba(0, 245, 212, .55); }
-    .navBlob i.jelly, .navOrb.jelly { animation: jelly .6s var(--ease-out); }
-    @keyframes jelly { 0% { transform: scale(1, 1); } 30% { transform: scale(1.14, .86); } 55% { transform: scale(.94, 1.06); } 75% { transform: scale(1.03, .97); } 100% { transform: scale(1, 1); } }
+      background: radial-gradient(120px 60px at var(--blobx, 50%) 0%, rgba(255, 255, 255, .14), transparent 70%); }
+    .navBlob { position: absolute; left: 0; top: 6px; bottom: 6px; width: 60px; z-index: 0; pointer-events: none; will-change: transform, width; }
+    .navBlob i { position: absolute; inset: 0; border-radius: 30px;
+      background: linear-gradient(180deg, rgba(var(--accent-rgb), .30), rgba(var(--accent-rgb), .12));
+      box-shadow: inset 0 0 0 .5px rgba(var(--accent-rgb), .55), inset 0 1px 0 rgba(255, 255, 255, .3), 0 4px 16px -4px rgba(var(--accent-rgb), .5); }
+    .navBlob i.jelly, .navOrb.jelly { animation: jelly .6s var(--ease); }
+    @keyframes jelly { 0% { transform: scale(1, 1); } 30% { transform: scale(1.12, .88); } 55% { transform: scale(.95, 1.05); } 75% { transform: scale(1.02, .98); } 100% { transform: scale(1, 1); } }
 
-    .navBtn { flex: 1; width: auto; margin: 0; padding: 0; background: none; border: 0; border-radius: 20px; box-shadow: none; z-index: 1;
-      color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-      font-size: 10.5px; font-weight: 600; overflow: visible; transition: color .3s ease; }
-    .navBtn::after { display: none; }
-    .navBtn svg { width: 23px; height: 23px; transition: transform .4s var(--ease-out); }
-    .navBtn.active { color: var(--teal); }
-    .navBtn.active svg { transform: translateY(-1px) scale(1.12); }
+    .navBtn { flex: 1; width: auto; min-height: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 30px; box-shadow: none; z-index: 1;
+      color: var(--label-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      font: 500 10px/1.1 var(--font); letter-spacing: 0; overflow: visible; transition: color .3s; }
+    .navBtn svg { width: 24px; height: 24px; transition: transform .45s var(--spring); }
+    .navBtn.active { color: rgb(var(--accent-rgb)); font-weight: 600; }
+    .navBtn.active svg { transform: scale(1.08); }
     .navBtn:active:not(:disabled) { transform: scale(.9); }
-    .navBtn .navBadge { position: absolute; top: 2px; right: calc(50% - 22px); min-width: 17px; height: 17px; padding: 0 4px;
-      border-radius: 999px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 800;
-      display: flex; align-items: center; justify-content: center; border: 2px solid #0b1220; animation: badgePop .4s var(--ease-out); }
-    @keyframes badgePop { 0% { transform: scale(0); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+    .navBtn .navBadge { position: absolute; top: 4px; right: calc(50% - 20px); min-width: 18px; height: 18px; padding: 0 5px;
+      border-radius: 999px; background: var(--red); color: #fff; font: 600 11px/1 var(--font-num);
+      display: flex; align-items: center; justify-content: center; animation: badgePop .5s var(--spring); }
+    @keyframes badgePop { from { transform: scale(0); } to { transform: scale(1); } }
 
-    /* Ana sekme: ortada yükseltilmiş sıvı küre */
-    .navBtn.navMain { flex: 1.15; justify-content: flex-end; padding-bottom: 4px; color: var(--text); }
-    .navOrb { width: 58px; height: 58px; margin-top: -30px; border-radius: 50%; display: grid; place-items: center; color: #03211d;
-      background: radial-gradient(120% 120% at 30% 20%, #8cfff1, var(--teal) 42%, var(--teal-deep) 100%);
-      box-shadow: inset 0 2px 1px rgba(255, 255, 255, .55), inset 0 -8px 16px rgba(0, 60, 52, .45),
-        0 10px 24px -6px rgba(0, 0, 0, .7), 0 0 0 5px rgba(10, 18, 32, .65),
-        0 0 calc(var(--main, 1) * 34px) calc(var(--main, 1) * 2px) rgba(0, 245, 212, calc(var(--main, 1) * .55));
-      transform: scale(calc(.92 + var(--main, 1) * .08)); transition: box-shadow .2s; }
-    .navOrb svg { width: 27px; height: 27px; }
+    /* Ana sekme: ortada yükseltilmiş küre */
+    .navBtn.navMain { flex: 1.1; justify-content: flex-end; padding-bottom: 5px; }
+    .navOrb { width: 56px; height: 56px; margin-top: -26px; border-radius: 50%; display: grid; place-items: center; color: #032620;
+      background: radial-gradient(120% 120% at 30% 15%, #9cfbec, var(--brand) 45%, var(--brand-deep) 100%);
+      box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .6), inset 0 -8px 16px rgba(0, 60, 52, .4),
+        0 0 0 4px rgba(5, 6, 10, .55), 0 10px 22px -6px rgba(0, 0, 0, .7),
+        0 0 calc(var(--main, 1) * 30px) rgba(var(--brand-rgb), calc(var(--main, 1) * .55));
+      transform: scale(calc(.9 + var(--main, 1) * .1)); }
+    .navOrb svg { width: 26px; height: 26px; }
     .navBtn.navMain.active svg { transform: none; }
-    .navBtn.navMain.active { color: var(--teal); }
 
     /* Erişilebilirlik: hareket azaltma tercihinde tüm geçiş/animasyonları kapat. */
     @media (prefers-reduced-motion: reduce) {
@@ -361,10 +421,17 @@
   </style>
 </head>
 <body>
-  <div class="aurora" id="aurora"><i></i><i></i><i></i></div>
-  <div class="grain"></div>
+  <div class="aurora" id="aurora">
+    <div class="base"></div>
+    <div class="tint" data-tab="tabMsg"></div>
+    <div class="tint" data-tab="tabMap"></div>
+    <div class="tint" data-tab="tabDrive"></div>
+    <div class="tint" data-tab="tabAnnounce"></div>
+    <div class="tint" data-tab="tabMaintenance"></div>
+  </div>
+  <div class="vignette"></div>
 
-  <!-- ── Üstten düşen admin duyurusu ───────────────────────── -->
+  <!-- ── Üstten düşen admin duyurusu (iOS bildirim kartı) ─── -->
   <div id="bcastBanner" class="bcastBanner hidden" style="top:-200px;opacity:0">
     <span class="ic"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg></span>
     <div style="flex:1;min-width:0">
@@ -375,23 +442,26 @@
   </div>
 
   <div class="wrap">
-    <header class="topBar">
+    <header class="topBar" id="topBar">
       <span class="logo">F</span>
       <span class="brandTxt"><b>FleetFlow</b><small>Sürücü</small></span>
+      <span class="miniTitle" id="miniTitle"></span>
       <span class="platePill" id="platePill"></span>
     </header>
 
     <!-- ── Giriş ─────────────────────────────────────────────── -->
     <section id="loginView" class="card">
       <div class="loginHero">
-        <div class="orbBig">F</div>
+        <div class="appIcon">F</div>
         <h2>Araca giriş</h2>
         <p>Aracın plakası ve şifresiyle giriş yap.</p>
       </div>
-      <label for="plate">Plaka</label>
-      <input id="plate" inputmode="text" autocapitalize="characters" autocomplete="off" placeholder="34 ABC 123">
-      <label for="password">Şifre</label>
-      <input id="password" type="password" autocomplete="current-password" placeholder="••••">
+      <div class="group">
+        <label class="row" for="plate"><span>Plaka</span>
+          <input id="plate" inputmode="text" autocapitalize="characters" autocomplete="off" placeholder="34 ABC 123"></label>
+        <label class="row" for="password"><span>Şifre</span>
+          <input id="password" type="password" autocomplete="current-password" placeholder="Gerekli"></label>
+      </div>
       <button id="loginBtn">Giriş yap</button>
       <div id="loginErr" class="err"></div>
     </section>
@@ -402,21 +472,21 @@
 
         <!-- Sayfa: Mesajlar (sol 2) -->
         <section id="tabMsg" class="tabPanel page fill" aria-label="Mesajlar">
-          <header class="pageHead"><div><div class="eyebrow">Merkez</div><h1>Mesajlar</h1></div></header>
+          <header class="pageHead"><div class="eyebrow">Merkez</div><h1>Mesajlar</h1></header>
           <div class="card chatCard">
             <div id="msgList" class="msgList"><div class="note" style="text-align:left">Merkezle mesajlaşman burada görünür.</div></div>
             <div id="replies" class="replies"></div>
             <div class="compose">
               <input id="msgInput" autocomplete="off" placeholder="Merkeze mesaj yaz…" maxlength="500">
-              <button id="msgMic" title="Sesli mesaj — bas / durdur" aria-label="Sesli mesaj">🎤</button>
-              <button id="msgSend" aria-label="Gönder"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3.4 20.4 20.85 12.9a1 1 0 0 0 0-1.8L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button>
+              <button id="msgMic" title="Sesli mesaj — bas / durdur" aria-label="Sesli mesaj"><svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.91-3a.99.99 0 0 0-.98.85A5 5 0 0 1 12 16a5 5 0 0 1-4.93-4.15.99.99 0 0 0-.98-.85c-.61 0-1.09.54-1 1.14a7 7 0 0 0 5.91 5.78V20a1 1 0 0 0 2 0v-2.08a7 7 0 0 0 5.91-5.78c.1-.6-.39-1.14-1-1.14z"/></svg></button>
+              <button id="msgSend" aria-label="Gönder"><svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5a1 1 0 0 1 .7.29l6 6a1 1 0 0 1-1.4 1.42L13 7.91V19a1 1 0 0 1-2 0V7.91l-4.3 4.3a1 1 0 0 1-1.4-1.42l6-6A1 1 0 0 1 12 4.5z"/></svg></button>
             </div>
           </div>
         </section>
 
         <!-- Sayfa: Harita (sol 1) -->
         <section id="tabMap" class="tabPanel page fill" aria-label="Harita">
-          <header class="pageHead"><div><div class="eyebrow">Konumun</div><h1>Harita</h1></div></header>
+          <header class="pageHead"><div class="eyebrow">Konumun</div><h1>Harita</h1></header>
           <div class="card mapCard">
             <div id="map"></div>
             <div class="mapOverlay">
@@ -427,8 +497,8 @@
               <button id="mapZoomIn" aria-label="Yakınlaştır">+</button>
               <button id="mapZoomOut" aria-label="Uzaklaştır">−</button>
             </div>
-            <button class="mapRecenter" id="mapRecenter" title="Konumuma dön"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg></button>
-            <button id="mapNavBtn" style="display:none">🧭 Navigasyonu aç</button>
+            <button class="mapRecenter" id="mapRecenter" title="Konumuma dön" aria-label="Konumuma dön"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.94 3.06a1 1 0 0 0-1.06-.22l-16 6.5a1 1 0 0 0 .1 1.89l6.73 1.86 1.86 6.73a1 1 0 0 0 1.89.1l6.5-16a1 1 0 0 0-.02-.86z"/></svg></button>
+            <button id="mapNavBtn" style="display:none"><svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="M21.71 11.29l-9-9a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42zM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/></svg>Navigasyonu aç</button>
             <div class="tripSummary glassChip">
               <div><div class="k">Bugün</div><div class="v"><span id="tripDist">0.0</span> km</div></div>
               <div><div class="k">Süre</div><div class="v" id="tripDur">0dk</div></div>
@@ -439,7 +509,7 @@
 
         <!-- Sayfa: Sürüş (ANA — ortada) -->
         <section id="tabDrive" class="tabPanel page" aria-label="Sürüş">
-          <header class="pageHead"><div><div class="eyebrow">Canlı takip</div><h1>Sürüş</h1></div></header>
+          <header class="pageHead"><div class="eyebrow">Canlı takip</div><h1>Sürüş</h1></header>
           <div class="card">
             <div class="statusRow">
               <span id="statusPill" class="pill"><span class="beat"></span><span id="statusText">Hazırlanıyor…</span></span>
@@ -453,8 +523,8 @@
                 <span id="jobCardBadge" class="mtnBadge PENDING">—</span>
               </div>
               <div class="sub" id="jobCardSub">—</div>
-              <a id="jobNavBtn" class="navLink" href="#" target="_blank" rel="noopener">🧭 Yol tarifi</a>
-              <div class="mtnActions" style="margin-top:8px">
+              <a id="jobNavBtn" class="navLink" href="#" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="M21.71 11.29l-9-9a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42zM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/></svg>Yol tarifi</a>
+              <div class="mtnActions">
                 <button data-jst="EN_ROUTE">Yola çıktım</button>
                 <button data-jst="ARRIVED">Vardım</button>
                 <button data-jst="DONE">Tamamla</button>
@@ -463,15 +533,15 @@
 
             <div id="permBanner" class="permBox hidden">
               <div class="t">Konum izni gerekli</div>
-              <div class="d">Sürüşü paylaşmak için tarayıcı/telefon ayarlarından bu siteye konum erişimi ver, sonra "Tekrar dene"ye bas.</div>
-              <button id="permRetry" style="margin-top:10px">Konuma izin ver / Tekrar dene</button>
+              <div class="d">Sürüşü paylaşmak için telefon ayarlarından konum erişimi ver, sonra "Tekrar dene"ye bas.</div>
+              <button id="permRetry" style="margin-top:12px">Konuma izin ver / Tekrar dene</button>
             </div>
 
             <div class="speedHero" id="speedTile">
               <div class="gauge">
                 <svg viewBox="0 0 120 120" aria-hidden="true">
-                  <defs><linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stop-color="#5bffe9"/><stop offset=".6" stop-color="#00f5d4"/><stop offset="1" stop-color="#7c5cff"/>
+                  <defs><linearGradient id="gaugeGrad" x1="0" y1="1" x2="1" y2="0">
+                    <stop offset="0" stop-color="#2ce5c4"/><stop offset=".55" stop-color="#5fd0ff"/><stop offset="1" stop-color="#a890ff"/>
                   </linearGradient></defs>
                   <circle class="track" cx="60" cy="60" r="52"/>
                   <circle class="arc" id="speedArc" cx="60" cy="60" r="52"/>
@@ -480,38 +550,40 @@
               </div>
               <div class="speedSide">
                 <div><div class="k">Hız limiti</div><div class="lim" id="mLimit">Limit: –</div></div>
-                <div><div class="k">GPS doğruluğu</div><div class="lim"><span id="mAcc">–</span> <span class="note">m</span></div></div>
+                <div><div class="k">GPS doğruluğu</div><div class="lim"><span id="mAcc">–</span> m</div></div>
               </div>
             </div>
 
             <div class="grid">
               <div class="metric"><div class="k">Gönderilen</div><div class="v" id="mSent">0</div></div>
               <div class="metric"><div class="k">Bekleyen</div><div class="v" id="mQueued">0</div></div>
-              <div class="metric"><div class="k">Bağlantı</div><div class="v" id="mNet" style="font-size:15px;margin-top:9px">—</div></div>
+              <div class="metric"><div class="k">Bağlantı</div><div class="v sm" id="mNet">—</div></div>
             </div>
             <p id="hint" class="note" style="margin-top:14px"></p>
             <button id="stopBtn" class="danger">Sürüşü bitir</button>
           </div>
-          <p class="note" style="margin-top:14px">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
+          <p class="note" style="margin-top:14px;color:var(--label-3)">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
         </section>
 
         <!-- Sayfa: Duyurular (sağ 1) -->
         <section id="tabAnnounce" class="tabPanel page" aria-label="Duyurular">
-          <header class="pageHead"><div><div class="eyebrow">Merkez</div><h1>Duyurular</h1></div></header>
+          <header class="pageHead"><div class="eyebrow">Merkez</div><h1>Duyurular</h1></header>
           <div id="announceList" class="announceList"><div class="note" style="text-align:left">Henüz duyuru yok.</div></div>
         </section>
 
         <!-- Sayfa: Bakım (sağ 2) -->
         <section id="tabMaintenance" class="tabPanel page" aria-label="Bakım">
-          <header class="pageHead"><div><div class="eyebrow">Araç</div><h1>Bakım</h1></div></header>
+          <header class="pageHead"><div class="eyebrow">Araç</div><h1>Bakım</h1></header>
           <div class="stack">
             <div id="mtnList" class="mtnList"><div class="note" style="text-align:left">Bakım bilgisi yükleniyor…</div></div>
-            <div class="card">
+            <div>
               <div class="sectionLabel">Sefer öncesi araç kontrolü</div>
-              <div id="inspList"></div>
-              <input id="inspNote" placeholder="Not (opsiyonel — kusur açıklaması)" maxlength="500">
-              <button id="inspSubmit" style="margin-top:12px">Kontrolü gönder</button>
-              <div id="inspResult" class="note" style="text-align:left;margin-top:8px"></div>
+              <div class="card" style="padding:4px 16px 16px">
+                <div id="inspList"></div>
+                <input id="inspNote" placeholder="Not (opsiyonel — kusur açıklaması)" maxlength="500">
+                <button id="inspSubmit">Kontrolü gönder</button>
+                <div id="inspResult" class="note" style="text-align:left;margin-top:8px"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -521,7 +593,7 @@
       <nav class="bottomNav" id="bottomNav">
         <span class="navBlob" id="navBlob"><i></i></span>
         <button class="navBtn" data-tab="tabMsg" aria-label="Mesajlar">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.58 2 11c0 2.13 1.03 4.06 2.72 5.49-.13 1.27-.6 2.6-1.6 3.6a.5.5 0 0 0 .38.85c1.95-.08 3.62-.82 4.83-1.66.99.27 2.21.42 3.67.42 5.5 0 10-3.58 10-8s-4.5-8.7-10-8.7z"/></svg>
           Mesajlar</button>
         <button class="navBtn" data-tab="tabMap" aria-label="Harita">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
@@ -530,7 +602,7 @@
           <span class="navOrb" id="navOrb"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></svg></span>
           Sürüş</button>
         <button class="navBtn" data-tab="tabAnnounce" aria-label="Duyurular">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg>
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a2.5 2.5 0 0 0-5 0v.68C6.63 5.36 5 7.92 5 11v5l-1.29 1.29A1 1 0 0 0 4.41 19h15.17a1 1 0 0 0 .71-1.71L19 16z"/></svg>
           <span id="announceBadge" class="navBadge hidden">0</span>
           Duyurular</button>
         <button class="navBtn" data-tab="tabMaintenance" aria-label="Bakım">

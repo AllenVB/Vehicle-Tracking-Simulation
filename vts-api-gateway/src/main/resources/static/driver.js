@@ -684,10 +684,12 @@
   var FLICK_VEL = 0.45;             // sayfa/sn — bunun üstü "fırlatma" sayılır
   var RUBBER = 0.3;                 // ilk/son sayfada lastik direnci
   var SPRING_K = 210, SPRING_C = 25; // hafif alt-sönümlü yay: küçük, sıvımsı aşma
-  var BLOB_W = 58;                  // CSS .navBlob genişliği ile aynı
+  var BLOB_W = 60;                  // CSS .navBlob genişliği ile aynı
+  var COMPACT_AT_PX = 28;           // sayfa bu kadar kayınca üst barda küçük başlık belirir
 
   var pager = { pos: MAIN_IDX, vel: 0, target: MAIN_IDX, raf: 0, cur: null };
   var navCenters = [], navBtns = [], renderQueued = false, lastActiveIdx = -1;
+  var accentRgb = [], tints = [];   // sayfa vurgu renkleri (CSS'ten okunur) + ortam ışığı katmanları
   var tabsInit = false;
 
   function currentTabId() { return pager.cur || TAB_ORDER[MAIN_IDX]; }
@@ -709,6 +711,16 @@
     };
     initPagerGestures();
     measureNav();
+    // Vurgu renklerinin tek kaynağı CSS (#tabX { --accent-rgb }); burada yalnızca okunur.
+    accentRgb = TAB_ORDER.map(function (id) {
+      var v = getComputedStyle($(id)).getPropertyValue("--accent-rgb");
+      var c = v.split(",").map(function (x) { return parseFloat(x); });
+      return c.length === 3 && c.every(isFinite) ? c : null;
+    });
+    tints = TAB_ORDER.map(function (id) { return document.querySelector('.aurora .tint[data-tab="' + id + '"]'); });
+    TAB_ORDER.forEach(function (id) {
+      var el = $(id); if (el) el.addEventListener("scroll", updateTopBar, { passive: true });
+    });
     window.addEventListener("resize", function () { measureNav(); renderPager(); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { measureNav(); renderPager(); });
   }
@@ -741,9 +753,20 @@
     var aur = $("aurora"); if (aur) aur.style.setProperty("--pos", p.toFixed(3));
 
     var nav = $("bottomNav"), blob = $("navBlob");
+    var cp = Math.max(0, Math.min(n - 1, p));
+    var i0 = Math.floor(cp), i1 = Math.min(n - 1, i0 + 1), f = cp - i0;
+
+    // Renk geçişi: footer vurgusu iki komşu sayfanın rengi arasında akar;
+    // ortam ışığı katmanları yalnızca opaklıkla (GPU'da ucuz) çapraz geçer.
+    var ca = accentRgb[i0], cb = accentRgb[i1];
+    if (nav && ca && cb) {
+      nav.style.setProperty("--accent-rgb", [0, 1, 2].map(function (k) {
+        return Math.round(ca[k] + (cb[k] - ca[k]) * f);
+      }).join(","));
+    }
+    tints.forEach(function (t, i) { if (t) t.style.opacity = Math.max(0, 1 - Math.abs(i - p)).toFixed(3); });
+
     if (blob && navCenters.length === n && navCenters[n - 1] > 0) {
-      var cp = Math.max(0, Math.min(n - 1, p));
-      var i0 = Math.floor(cp), i1 = Math.min(n - 1, i0 + 1), f = cp - i0;
       var x = navCenters[i0] + (navCenters[i1] - navCenters[i0]) * f;
       var stretch = Math.sin(Math.PI * f);                    // iki sekme ortasında en uzun
       var w = BLOB_W * (1 + 0.8 * stretch) + Math.min(Math.abs(pager.vel) * 4, 16);
@@ -759,10 +782,19 @@
     if (ai !== lastActiveIdx) {
       lastActiveIdx = ai;
       navBtns.forEach(function (b, i) { if (b) b.classList.toggle("active", i === ai); });
+      updateTopBar();
     }
 
     // Haritaya yaklaşırken (komşu olunca) önceden kur: kaydırırken boş alan görünmesin.
     if (!mapReady && Math.abs(p - TAB_ORDER.indexOf("tabMap")) < 1) initMap();
+  }
+
+  // iOS büyük başlık davranışı: sayfa kayınca üst barda ortada küçük başlık + ince çizgi.
+  function updateTopBar() {
+    var bar = $("topBar"), page = $(TAB_ORDER[clampIdx(Math.round(pager.pos))]);
+    if (!bar || !page) return;
+    var mt = $("miniTitle"); if (mt) mt.textContent = page.getAttribute("aria-label") || "";
+    bar.classList.toggle("compact", page.scrollTop > COMPACT_AT_PX);
   }
 
   function stopAnim() {
@@ -921,13 +953,14 @@
   }
 
   // ── Gömülü harita (kendi konum + rota izi) ────────────────────────────────
+  var MAP_BRAND = "#2ce5c4";   // driver.html --brand ile aynı (Leaflet CSS değişkeni okuyamaz)
   var lmap = null, meMarker = null, trail = null, trailPts = [], mapFollow = true, mapReady = false;
   var jobDestMarker = null, jobDestLine = null;
   function initMap() {
     if (mapReady || typeof L === "undefined") return;
     lmap = L.map("map", { zoomControl: false, attributionControl: false }).setView([41.02, 29.0], 15);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(lmap);
-    trail = L.polyline(trailPts, { color: "#00f5d4", weight: 4, opacity: .85 }).addTo(lmap);
+    trail = L.polyline(trailPts, { color: MAP_BRAND, weight: 4, opacity: .9, lineCap: "round", lineJoin: "round" }).addTo(lmap);
     lmap.on("dragstart", function () { mapFollow = false; });   // kullanıcı gezerken takibi bırak
     var zi = $("mapZoomIn"), zo = $("mapZoomOut");              // büyük +/- zoom butonları (mobil)
     if (zi) zi.onclick = function () { lmap.zoomIn(); };
@@ -937,7 +970,7 @@
   }
   function meIcon() {
     return L.divIcon({ className: "", iconSize: [18, 18], iconAnchor: [9, 9],
-      html: '<div style="width:14px;height:14px;border-radius:50%;background:#00f5d4;border:3px solid #0b1220;box-shadow:0 0 10px rgba(0,245,212,.9)"></div>' });
+      html: '<div style="width:16px;height:16px;border-radius:50%;background:' + MAP_BRAND + ';border:3px solid #fff;box-shadow:0 0 0 6px rgba(44,229,196,.25),0 2px 6px rgba(0,0,0,.5)"></div>' });
   }
   function placeMe(lat, lon) {
     if (!mapReady) return;
@@ -970,7 +1003,7 @@
     } else jobDestMarker.setLatLng(dll);
     var me = meMarker ? meMarker.getLatLng() : (lastFix ? L.latLng(lastFix.lat, lastFix.lon) : null);
     if (me) {
-      if (!jobDestLine) jobDestLine = L.polyline([me, dll], { color: "#00f5d4", weight: 3, dashArray: "6 8", opacity: .8 }).addTo(lmap);
+      if (!jobDestLine) jobDestLine = L.polyline([me, dll], { color: MAP_BRAND, weight: 3, dashArray: "6 8", opacity: .8 }).addTo(lmap);
       else jobDestLine.setLatLngs([me, dll]);
     }
     if (nb) { nb.style.display = ""; nb.onclick = openJobNav; }
@@ -1015,16 +1048,15 @@
     var km = (tripDistM / 1000).toFixed(1), dur = fmtDur(Date.now() - tripStartMs), stops = tripStops;
     var el = document.createElement("div");
     el.id = "driveSummary";
-    el.style.cssText = "position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:rgba(5,10,18,.7);backdrop-filter:blur(4px);padding:24px";
-    var tile = "flex:1;background:#0c1a2b;border:1px solid var(--line);border-radius:12px;padding:12px";
-    el.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px;max-width:340px;width:100%;text-align:center;backdrop-filter:blur(14px)">'
-      + '<div style="font-size:34px">🚗</div>'
-      + '<div style="font-weight:800;font-size:18px;margin:6px 0 4px">Sürüş özeti</div>'
-      + '<div style="color:var(--muted);font-size:13px;margin-bottom:16px">İyi sürüşler!</div>'
-      + '<div style="display:flex;gap:10px;margin-bottom:18px">'
-      + '<div style="' + tile + '"><div style="font-size:22px;font-weight:800">' + km + '</div><div style="color:var(--muted);font-size:10px;text-transform:uppercase">km</div></div>'
-      + '<div style="' + tile + '"><div style="font-size:22px;font-weight:800">' + dur + '</div><div style="color:var(--muted);font-size:10px;text-transform:uppercase">süre</div></div>'
-      + '<div style="' + tile + '"><div style="font-size:22px;font-weight:800">' + stops + '</div><div style="color:var(--muted);font-size:10px;text-transform:uppercase">durak</div></div>'
+    el.className = "sheetBackdrop";
+    el.innerHTML = '<div class="sheet" role="dialog" aria-label="Sürüş özeti">'
+      + '<div class="grabber"></div>'
+      + '<div class="badge"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17 5.53 12.7a1 1 0 0 0-1.41 1.41l4.18 4.18a1 1 0 0 0 1.41 0L20.29 7.71a1 1 0 0 0-1.41-1.41L9 16.17z"/></svg></div>'
+      + '<h3>Sürüş tamamlandı</h3><p>İyi sürüşler!</p>'
+      + '<div class="stats">'
+      + '<div class="stat"><div class="v">' + km + '</div><div class="k">km</div></div>'
+      + '<div class="stat"><div class="v">' + dur + '</div><div class="k">süre</div></div>'
+      + '<div class="stat"><div class="v">' + stops + '</div><div class="k">durak</div></div>'
       + '</div><button id="driveSummaryClose">Kapat</button></div>';
     document.body.appendChild(el);
     el.querySelector("#driveSummaryClose").onclick = function () { el.remove(); resetTrip(); };
