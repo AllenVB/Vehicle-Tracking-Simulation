@@ -413,6 +413,65 @@
     .navOrb svg { width: 26px; height: 26px; }
     .navBtn.navMain.active svg { transform: none; }
 
+    /* ── Faz 1: karne kartı, hızlı işlemler, akaryakıt, toast ── */
+    .scoreCard { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 0; margin: 0; padding: 14px 16px; text-align: left;
+      border-radius: var(--r-lg); background: var(--surface); color: var(--label); font: inherit;
+      box-shadow: inset 0 0 0 .5px var(--rim), 0 20px 40px -24px rgba(0, 0, 0, .9); }
+    .scoreCard .ring { position: relative; width: 54px; height: 54px; flex: none; }
+    .scoreCard .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .scoreCard .ring circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+    .scoreCard .ring .bg { stroke: rgba(118, 118, 128, .24); }
+    .scoreCard .ring .fg { stroke: var(--green); stroke-dasharray: 0 200; transition: stroke-dasharray .9s var(--ease), stroke .4s; }
+    .scoreCard .ring b { position: absolute; inset: 0; display: grid; place-items: center; font: 700 18px/1 var(--font-num); }
+    .scoreCard .txt { flex: 1; min-width: 0; }
+    .scoreCard .t1 { font-size: 17px; font-weight: 600; }
+    .scoreCard .t2 { color: var(--label-2); font-size: 13px; margin-top: 2px; }
+    .scoreCard .chev { color: var(--label-3); flex: none; }
+    .grade-A { --g: 48, 209, 88; } .grade-B { --g: 100, 210, 255; } .grade-C { --g: 255, 159, 10; } .grade-D { --g: 255, 69, 58; }
+    .scoreCard[class*="grade-"] .fg { stroke: rgb(var(--g)); }
+    .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quick button { margin: 0; min-height: 0; padding: 14px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+      border-radius: 18px; background: var(--surface); color: var(--label); font-size: 15px; text-align: left;
+      box-shadow: inset 0 0 0 .5px var(--rim); }
+    .quick button .qi { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+      background: rgba(var(--q), .18); color: rgb(var(--q)); }
+    .quick button .qi svg { width: 20px; height: 20px; }
+    .quick button small { color: var(--label-2); font-size: 12px; font-weight: 400; }
+    #mapFuelBtn { position: absolute; right: 12px; top: 12px; z-index: 5; width: 46px; height: 46px; min-height: 0; margin: 0; padding: 0;
+      border-radius: 14px; display: grid; place-items: center; color: var(--orange); }
+    #mapFuelBtn svg { width: 22px; height: 22px; }
+
+    .sheet { max-height: 86dvh; overflow-y: auto; }
+    .sheet .listGroup, .sheet .sectionLabel, .sheet .shareUrl { text-align: left; }
+    .scoreCard .t1 { display: block; }
+    .bars { display: flex; align-items: flex-end; gap: 8px; height: 96px; margin: 8px 0 4px; }
+    .bars .bar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+    .bars .bar i { width: 100%; border-radius: 6px; min-height: 4px; background: rgba(118, 118, 128, .3);
+      transform-origin: bottom; animation: grow .7s var(--ease) both; }
+    .bars .bar i.hit { background: linear-gradient(180deg, var(--orange), rgba(255, 159, 10, .55)); }
+    .bars .bar span { color: var(--label-2); font-size: 11px; }
+    @keyframes grow { from { transform: scaleY(0); } }
+    .listGroup { border-radius: 14px; background: var(--fill-2); overflow: hidden; }
+    .listGroup .li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; position: relative; color: var(--label); text-decoration: none; }
+    .listGroup .li + .li::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: .5px; background: var(--sep); }
+    .listGroup .li .main { flex: 1; min-width: 0; }
+    .listGroup .li .main b { display: block; font-weight: 600; font-size: 15px; }
+    .listGroup .li .main small { color: var(--label-2); font-size: 13px; }
+    .listGroup .li .end { color: var(--label-2); font: 600 14px/1 var(--font-num); white-space: nowrap; }
+    .sevDot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--yellow); }
+    .sevDot.HIGH, .sevDot.CRITICAL { background: var(--red); } .sevDot.LOW { background: var(--label-3); }
+    .shareUrl { margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--fill-2); font: 500 13px/1.4 ui-monospace, Menlo, monospace;
+      color: var(--label-2); word-break: break-all; user-select: all; -webkit-user-select: all; }
+    .sheetActions { display: flex; gap: 10px; }
+    .sheetActions button { flex: 1; }
+
+    .toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 12px); z-index: 100; transform: translate(-50%, -150%);
+      padding: 11px 18px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--label);
+      background: rgba(40, 40, 46, .8); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
+      box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .14), 0 12px 30px -10px rgba(0, 0, 0, .8);
+      transition: transform .55s var(--spring); pointer-events: none; white-space: nowrap; }
+    .toast.show { transform: translate(-50%, 0); }
+
     /* Erişilebilirlik: hareket azaltma tercihinde tüm geçiş/animasyonları kapat. */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important;
@@ -493,6 +552,7 @@
               <div class="chip glassChip" id="mapSpeedChip"><div class="k">Hız</div><div class="v"><span id="mapSpeed">–</span></div></div>
               <div class="chip glassChip"><div class="k">Limit</div><div class="v"><span id="mapLimit">–</span></div></div>
             </div>
+            <button id="mapFuelBtn" class="glassChip" aria-label="En yakın akaryakıt"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.77 7.23l.01-.01-3.72-3.72L15 4.56l2.11 2.11A2.5 2.5 0 0 0 17.5 11.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-2 0V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16h10v-7.5h1.5v5a2.5 2.5 0 0 0 5 0V9c0-.69-.28-1.32-.73-1.77zM12 10H6V5h6v5z"/></svg></button>
             <div class="mapZoom">
               <button id="mapZoomIn" aria-label="Yakınlaştır">+</button>
               <button id="mapZoomOut" aria-label="Uzaklaştır">−</button>
@@ -562,6 +622,17 @@
             <p id="hint" class="note" style="margin-top:14px"></p>
             <button id="stopBtn" class="danger">Sürüşü bitir</button>
           </div>
+          <div class="stack" style="margin-top:14px">
+            <button class="scoreCard" id="scoreCard" aria-label="Sürücü karnesi">
+              <span class="ring"><svg viewBox="0 0 60 60" aria-hidden="true"><circle class="bg" cx="30" cy="30" r="26"/><circle class="fg" id="scoreRing" cx="30" cy="30" r="26"/></svg><b id="scoreNum">–</b></span>
+              <span class="txt"><span class="t1" id="scoreTitle">Karnen</span><span class="t2" id="scoreSub" style="display:block">Yükleniyor…</span></span>
+              <svg class="ic chev" viewBox="0 0 24 24" fill="currentColor"><path d="M9.29 6.71a1 1 0 0 0 0 1.41L13.17 12l-3.88 3.88a1 1 0 1 0 1.42 1.41l4.59-4.59a1 1 0 0 0 0-1.41L10.7 6.7a1 1 0 0 0-1.41.01z"/></svg>
+            </button>
+            <div class="quick">
+              <button id="shareBtn" style="--q:100,160,255"><span class="qi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z"/></svg></span><span>Konumu paylaş<br><small>24 saatlik canlı link</small></span></button>
+              <button id="fuelBtn" style="--q:255,159,10"><span class="qi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.77 7.23l.01-.01-3.72-3.72L15 4.56l2.11 2.11A2.5 2.5 0 0 0 17.5 11.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-2 0V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16h10v-7.5h1.5v5a2.5 2.5 0 0 0 5 0V9c0-.69-.28-1.32-.73-1.77zM12 10H6V5h6v5z"/></svg></span><span>Akaryakıt<br><small>En yakın istasyonlar</small></span></button>
+            </div>
+          </div>
           <p class="note" style="margin-top:14px;color:var(--label-3)">Konumun yalnızca sürüş sırasında ve bu araç için paylaşılır.</p>
         </section>
 
@@ -612,6 +683,7 @@
       </nav>
     </section>
   </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/driver.js"></script>
 </body>
 </html>

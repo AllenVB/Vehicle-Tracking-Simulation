@@ -61,7 +61,7 @@ class ScorecardIT {
 
     @Test
     void scoresGradesAndRanksFromRealViolationData() {
-        List<Map<String, Object>> rows = new ScorecardController(jdbc).list(JWT);
+        List<Map<String, Object>> rows = new ScorecardController(new ScorecardService(jdbc)).list(JWT);
 
         Map<String, Object> clean = byPlate(rows, "IT-SCORE-A");
         Map<String, Object> oneHigh = byPlate(rows, "IT-SCORE-B");

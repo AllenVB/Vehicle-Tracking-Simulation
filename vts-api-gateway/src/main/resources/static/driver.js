@@ -119,6 +119,7 @@
     startBroadcasts();
     startMaintenance();
     startJob();
+    startScore();
     buildInspection();
   }
 
@@ -133,6 +134,7 @@
     stopBroadcasts();
     stopMaintenance();
     stopJob();
+    stopScore();
     releaseWakeLock();
     localStorage.removeItem(SESSION_KEY);
     session = null;
@@ -480,6 +482,7 @@
     stopBroadcasts();
     stopMaintenance();
     stopJob();
+    stopScore();
     releaseWakeLock();
     localStorage.removeItem(SESSION_KEY);
     setTimeout(function () {
@@ -1375,6 +1378,196 @@
       .catch(function () { res.style.color = "var(--danger)"; res.textContent = "Gönderilemedi, tekrar dene."; })
       .then(function () { btn.disabled = false; });
   }
+
+  // ── Faz 1: karne, en yakın akaryakıt, konum paylaşımı ──────────────────────
+  // Hepsi sürücünün kendi oturumuyla (X-Device-Session) çalışır; sunucu aracı oturumdan
+  // çözer — istemci araç kimliği göndermez, başka aracın verisini isteyemez.
+  var SCORE_POLL_MS = 5 * 60 * 1000;               // karne yavaş değişir: 5 dk yeterli
+  var SCORE_RING_C = 2 * Math.PI * 26;              // driver.html .scoreCard çemberi r=26
+  var TOAST_MS = 2400;
+  var scoreTimer = null, scoreData = null, fuelLayer = null, toastTimer = null;
+  var VIOLATION_LABEL = {
+    SPEED_LIMIT: "Hız aşımı", SUSTAINED_SPEEDING: "Sürekli hız aşımı", HARSH_BRAKING: "Sert fren",
+    IDLING: "Uzun rölanti", GEOFENCE_ENTER: "Bölgeye giriş", GEOFENCE_EXIT: "Bölgeden çıkış",
+    LOW_FUEL: "Düşük yakıt", LOW_BATTERY: "Düşük batarya"
+  };
+  var WEEKDAY_TR = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function violationLabel(t) {
+    if (VIOLATION_LABEL[t]) return VIOLATION_LABEL[t];
+    var s = String(t || "İhlal").replace(/_/g, " ").toLowerCase();
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  function trackFetch(path, opts) {
+    if (!session) return Promise.resolve(null);
+    var o = opts || {};
+    o.headers = Object.assign({ "X-Device-Session": session.sessionToken }, o.headers || {});
+    return fetch(path, o).then(function (r) {
+      if (r.status === 401) { sessionLost(); return null; }
+      return r.ok ? r.json() : null;
+    });
+  }
+
+  function toast(msg) {
+    var el = $("toast"); if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, TOAST_MS);
+  }
+
+  // Alttan açılan panel: arka plana dokununca veya [data-close] ile kapanır.
+  function openSheet(html) {
+    var bd = document.createElement("div");
+    bd.className = "sheetBackdrop";
+    bd.innerHTML = '<div class="sheet" role="dialog"><div class="grabber"></div>' + html + "</div>";
+    var close = function () {
+      bd.style.transition = "opacity .25s"; bd.style.opacity = "0";
+      setTimeout(function () { bd.remove(); }, 250);
+    };
+    bd.addEventListener("click", function (e) {
+      if (e.target === bd || (e.target.closest && e.target.closest("[data-close]"))) close();
+    });
+    document.body.appendChild(bd);
+    return { el: bd, close: close };
+  }
+
+  // ── Karne ──
+  function startScore() { stopScore(); loadScore(); scoreTimer = setInterval(loadScore, SCORE_POLL_MS); }
+  function stopScore() { if (scoreTimer) { clearInterval(scoreTimer); scoreTimer = null; } }
+  function loadScore() {
+    if (!navigator.onLine) return Promise.resolve(scoreData);
+    return trackFetch("/api/v1/track/scorecard")
+      .then(function (d) { if (d) { scoreData = d; renderScoreCard(d); } else scoreUnavailable(); return scoreData; })
+      .catch(function () { scoreUnavailable(); return scoreData; });
+  }
+  // Hiç veri alınamadıysa kart "Yükleniyor…"da takılı kalmasın; eski veri varsa o gösterilmeye devam eder.
+  function scoreUnavailable() {
+    if (scoreData) return;
+    var sub = $("scoreSub"); if (sub) sub.textContent = "Şu an alınamadı · dokun, tekrar dene";
+  }
+  function renderScoreCard(d) {
+    var card = $("scoreCard"); if (!card) return;
+    card.classList.remove("grade-A", "grade-B", "grade-C", "grade-D");
+    card.classList.add("grade-" + d.grade);
+    $("scoreNum").textContent = d.score;
+    $("scoreRing").style.strokeDasharray = (SCORE_RING_C * d.score / 100).toFixed(1) + " 200";
+    $("scoreTitle").textContent = "Karnen · " + d.grade;
+    $("scoreSub").textContent = "Filoda " + d.rank + ". / " + d.fleetSize + " · Ortalama " + d.fleetAverage;
+  }
+  function openScoreSheet() {
+    var render = function (d) {
+      if (!d) { toast("Karne şu an alınamadı"); return; }
+      var max = Math.max(1, Math.max.apply(null, d.trend.map(function (t) { return t.count; })));
+      var bars = d.trend.map(function (t, i) {
+        var h = Math.round(t.count / max * 100);
+        var day = WEEKDAY_TR[new Date(t.day + "T12:00:00").getDay()];
+        return '<div class="bar"><i class="' + (t.count ? "hit" : "") + '" style="height:' + Math.max(h, 4) + '%;animation-delay:' + (i * 0.04) + 's" title="' + t.count + '"></i><span>' + day + "</span></div>";
+      }).join("");
+      var recent = d.recent.length ? '<div class="listGroup">' + d.recent.map(function (v) {
+        var when = new Date(v.at).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        var vals = (v.value != null && v.threshold != null) ? Math.round(v.value) + " / " + Math.round(v.threshold) : "";
+        return '<div class="li"><span class="sevDot ' + esc(v.severity) + '"></span><span class="main"><b>' + esc(violationLabel(v.type))
+          + "</b><small>" + esc(when) + '</small></span><span class="end">' + esc(vals) + "</span></div>";
+      }).join("") + "</div>"
+        : '<div class="listGroup"><div class="li"><span class="main"><b>Tebrikler!</b><small>Son dönemde ihlalin yok.</small></span></div></div>';
+      openSheet(
+        '<div class="badge" style="font:800 30px/1 var(--font-num)">' + esc(d.grade) + "</div>"
+        + "<h3>Sürücü karnesi</h3><p>Son " + d.windowDays + " gün</p>"
+        + '<div class="stats"><div class="stat"><div class="v">' + d.score + '</div><div class="k">puan</div></div>'
+        + '<div class="stat"><div class="v">' + d.rank + "/" + d.fleetSize + '</div><div class="k">sıra</div></div>'
+        + '<div class="stat"><div class="v">' + d.fleetAverage + '</div><div class="k">filo ort.</div></div></div>'
+        + '<div class="sectionLabel" style="margin-top:20px">Son 7 gün · ihlal</div><div class="bars">' + bars + "</div>"
+        + '<div class="sectionLabel" style="margin-top:16px">Son ihlaller</div>' + recent
+        + "<button data-close>Kapat</button>");
+    };
+    if (scoreData) render(scoreData);
+    else loadScore().then(render);
+  }
+
+  // ── En yakın akaryakıt ──
+  function findFuel() {
+    if (!lastFix) { toast("Konum bekleniyor…"); return; }
+    trackFetch("/api/v1/track/fuel-stations/nearest?lat=" + lastFix.lat.toFixed(5) + "&lon=" + lastFix.lon.toFixed(5))
+      .then(function (list) {
+        if (!list) { toast("İstasyonlar alınamadı"); return; }
+        if (!list.length) { toast("Kayıtlı istasyon bulunamadı"); return; }
+        showFuelOnMap(list);
+        openSheet('<h3>En yakın akaryakıt</h3><p>Kuş uçuşu mesafeye göre</p><div class="listGroup">'
+          + list.map(function (st) {
+            var href = "https://www.google.com/maps/dir/?api=1&destination=" + st.lat + "," + st.lon;
+            return '<a class="li" href="' + href + '" target="_blank" rel="noopener"><span class="main"><b>' + esc(st.name)
+              + "</b><small>" + esc(st.brand || "") + '</small></span><span class="end">' + st.distanceKm.toFixed(1) + " km ›</span></a>";
+          }).join("") + '</div><button class="tinted" data-close>Haritada göster</button>');
+      })
+      .catch(function () { toast("İstasyonlar alınamadı"); });
+  }
+  function showFuelOnMap(list) {
+    if (!mapReady || !lmap) return;
+    if (fuelLayer) fuelLayer.clearLayers(); else fuelLayer = L.layerGroup().addTo(lmap);
+    var pts = [];
+    list.forEach(function (st) {
+      var icon = L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15],
+        html: '<div style="width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#ff9f0a;color:#1a1000;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.5);font:700 12px/1 -apple-system,Inter,sans-serif">⛽</div>' });
+      L.marker([st.lat, st.lon], { icon: icon }).bindTooltip(esc(st.name) + " · " + st.distanceKm.toFixed(1) + " km").addTo(fuelLayer);
+      pts.push([st.lat, st.lon]);
+    });
+    if (lastFix) pts.push([lastFix.lat, lastFix.lon]);
+    mapFollow = false;   // kullanıcı istasyonlara bakıyor; konum takibi haritayı geri çekmesin
+    lmap.fitBounds(pts, { padding: [60, 60], maxZoom: 16 });
+  }
+
+  // ── Konum paylaşımı ──
+  function shareLocation() {
+    var btn = $("shareBtn"); if (btn) btn.disabled = true;
+    trackFetch("/api/v1/track/share", { method: "POST" })
+      .then(function (d) {
+        if (!d) { toast("Link oluşturulamadı"); return; }
+        var url = location.origin + d.path;
+        var until = new Date(d.expiresAt).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        var sh = openSheet('<h3>Canlı konum linki</h3><p>' + esc(until) + " tarihine kadar geçerli</p>"
+          + '<div class="shareUrl">' + esc(url) + "</div>"
+          + '<div class="sheetActions">'
+          + (navigator.share ? '<button id="shareNative">Paylaş</button>' : "")
+          + '<button class="tinted" id="shareCopy">Kopyala</button></div>'
+          + '<button class="ghost" data-close style="margin-top:10px">Kapat</button>');
+        var c = sh.el.querySelector("#shareCopy");
+        if (c) c.onclick = function () { copyText(url).then(function (ok) { toast(ok ? "Link kopyalandı" : "Kopyalanamadı — linki elle seç"); }); };
+        var n = sh.el.querySelector("#shareNative");
+        if (n) n.onclick = function () {
+          navigator.share({ title: "FleetFlow canlı konum", text: "Aracımın canlı konumu", url: url }).catch(function () { /* kullanıcı vazgeçti */ });
+        };
+      })
+      .catch(function () { toast("Link oluşturulamadı"); })
+      .then(function () { if (btn) btn.disabled = false; });
+  }
+  // Panoya kopyala: güvenli bağlamda Clipboard API, değilse (ör. LAN üzerinden http) eski yöntem.
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+  function legacyCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  $("scoreCard").onclick = openScoreSheet;
+  $("shareBtn").onclick = shareLocation;
+  $("fuelBtn").onclick = function () { showTab("tabMap"); setTimeout(findFuel, 450); };   // sayfa oturunca
+  $("mapFuelBtn").onclick = findFuel;
 
   // ── PWA service worker ────────────────────────────────────────────────────
   if ("serviceWorker" in navigator) {

@@ -14,9 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.security.SecureRandom;
-import java.time.OffsetDateTime;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -30,19 +27,20 @@ import java.util.Map;
 @RestController
 public class ShareController {
 
-    private static final int TOKEN_BYTES = 18;          // 24 char base64url, tahmin edilemez
     private static final String POS_PREFIX = "vts:pos:";
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     private final JdbcTemplate jdbc;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
-    private final SecureRandom rng = new SecureRandom();
+    private final ShareTokenService tokens;
 
-    public ShareController(JdbcTemplate jdbc, StringRedisTemplate redis, ObjectMapper json) {
+    public ShareController(JdbcTemplate jdbc, StringRedisTemplate redis, ObjectMapper json,
+                           ShareTokenService tokens) {
         this.jdbc = jdbc;
         this.redis = redis;
         this.json = json;
+        this.tokens = tokens;
     }
 
     /**
@@ -62,19 +60,10 @@ public class ShareController {
             return ResponseEntity.notFound().build();
         }
 
-        byte[] bytes = new byte[TOKEN_BYTES];
-        rng.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        OffsetDateTime expiresAt = OffsetDateTime.now().plusHours(24);
-
-        jdbc.update("""
-                INSERT INTO vehicle_share_token (vehicle_id, tenant_id, token, expires_at)
-                VALUES (?, ?, ?, ?)
-                """, id, tenant, token, expiresAt);
-
+        ShareTokenService.ShareToken t = tokens.create(id, tenant);
         return ResponseEntity.status(201).body(Map.of(
-                "token", token,
-                "expiresAt", expiresAt.toInstant().toString()));
+                "token", t.token(),
+                "expiresAt", t.expiresAt().toInstant().toString()));
     }
 
     /**
