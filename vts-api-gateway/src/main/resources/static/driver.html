@@ -128,6 +128,8 @@
     }
     button:active:not(:disabled) { transform: scale(.96); transition-duration: .12s; }
     button:disabled { opacity: .45; }
+    button.linkBtn { width: auto; min-height: 0; margin: 12px auto 0; padding: 6px 10px; display: block; background: none; box-shadow: none;
+      color: var(--label-2); font-size: 14px; font-weight: 500; }
     button.ghost, button.tinted { background: rgba(var(--accent-rgb), .15); color: rgb(var(--accent-rgb)); box-shadow: none; }
     button.danger { background: rgba(255, 69, 58, .14); color: var(--red); box-shadow: none; }
     .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
@@ -522,6 +524,8 @@
           <input id="password" type="password" autocomplete="current-password" placeholder="Gerekli"></label>
       </div>
       <button id="loginBtn">Giriş yap</button>
+      <button id="bioBtn" class="tinted hidden" style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 11a2 2 0 0 0-2 2v3a1 1 0 0 0 2 0v-3a1 1 0 0 0 0 0zm0-6a8 8 0 0 1 8 8v3a1 1 0 0 1-2 0v-3a6 6 0 0 0-10.4-4.1 1 1 0 1 1-1.5-1.3A8 8 0 0 1 12 5zM4 12a1 1 0 0 1 1 1v1a1 1 0 0 1-2 0v-1a1 1 0 0 1 1-1zm8-3a4 4 0 0 1 4 4v4.5a1 1 0 0 1-2 0V13a2 2 0 0 0-4 0v5a1 1 0 0 1-2 0v-5a4 4 0 0 1 4-4z"/></svg><span id="bioLabel">Biyometrik giriş</span></button>
+      <button id="bioOff" class="linkBtn hidden">Hızlı girişi kapat</button>
       <div id="loginErr" class="err"></div>
     </section>
 

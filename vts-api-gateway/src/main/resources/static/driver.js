@@ -59,13 +59,16 @@
   migrateLegacyQueue();
 
   // ── Giriş ─────────────────────────────────────────────────────────────────
-  $("loginBtn").onclick = doLogin;
+  $("loginBtn").onclick = function () { doLogin(); };
   $("password").addEventListener("keydown", function (e) { if (e.key === "Enter") doLogin(); });
   $("msgSend").onclick = function () { sendText($("msgInput").value); };
   $("msgInput").addEventListener("keydown", function (e) { if (e.key === "Enter") sendText($("msgInput").value); });
   $("msgMic").onclick = function () { toggleRecord($("msgMic"), sendDriverAudio); };
 
-  function doLogin() {
+  // viaBio: kimlik bilgileri biyometrik kasadan geldi (bkz. bioLogin). Sunucu 401 derse
+  // kayıtlı şifre artık geçersizdir → hızlı giriş kapatılır, sürücü şifreyle girer.
+  function doLogin(viaBio) {
+    viaBio = viaBio === true;
     var err = $("loginErr"); err.textContent = "";
     var plate = $("plate").value.trim();
     var password = $("password").value;
@@ -76,14 +79,19 @@
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plate: plate, password: password, deviceId: deviceId })
     }).then(function (r) {
-      if (r.status === 401) throw new Error("Plaka veya şifre hatalı.");
+      if (r.status === 401) {
+        if (viaBio) { disableBio(); $("password").value = ""; throw new Error("Şifre değişmiş olabilir — hızlı giriş kapatıldı, şifrenle gir."); }
+        throw new Error("Plaka veya şifre hatalı.");
+      }
       if (r.status === 409) throw new Error("Bu araçta şu an başka bir cihaz aktif. Biraz sonra tekrar dene.");
       if (!r.ok) throw new Error("Giriş başarısız. Bağlantını kontrol et.");
       return r.json();
     }).then(function (d) {
       session = { sessionToken: d.sessionToken, imei: d.imei, plate: d.plate, model: d.model };
       localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      $("password").value = "";                       // şifre formda bekletilmesin
       enterTracking();
+      if (!viaBio) offerBioEnroll(plate, password);   // şifreyle girdiyse hızlı girişi teklif et
     }).catch(function (e) {
       err.textContent = e.message || "Giriş başarısız.";
       $("loginBtn").disabled = false;
@@ -141,6 +149,7 @@
     $("trackView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
     $("password").value = "";
+    initBioLogin(false);
   };
 
   // Konum izni reddedildiyse: ayarlardan izin verip yeniden dene.
@@ -489,6 +498,7 @@
       $("trackView").classList.add("hidden");
       $("loginView").classList.remove("hidden");
       $("loginErr").textContent = "Oturum başka bir cihazda açıldı. Tekrar giriş yap.";
+      initBioLogin(false);
     }, 2500);
   }
 
@@ -1569,6 +1579,106 @@
   $("fuelBtn").onclick = function () { showTab("tabMap"); setTimeout(findFuel, 450); };   // sayfa oturunca
   $("mapFuelBtn").onclick = findFuel;
 
+  // ── Biyometrik hızlı giriş (yalnızca APK/IPA içinde) ───────────────────────
+  // Plaka+şifre, cihazın donanım kasasında (Android Keystore / iOS Keychain) biyometriye
+  // BAĞLI bir anahtarla şifrelenmiş saklanır (accessControl = BIOMETRY_CURRENT_SET):
+  // her okuma canlı bir parmak izi/yüz doğrulaması ister; parmak izi/yüz kaydı değişirse
+  // anahtar geçersizleşir. JS tarafında yalnızca "hangi plaka için açık" bilgisi tutulur.
+  var BIO_SERVER = "fleetflow.driver";              // kasadaki kayıt anahtarı
+  var BIO_PLATE_KEY = "vts_bio_plate";              // hassas değil: yalnızca plaka
+  var BIO_DECLINED_KEY = "vts_bio_declined";
+  var BIO_ACCESS_CURRENT_SET = 1;                   // AccessControl.BIOMETRY_CURRENT_SET
+  var BIO_CANCEL_CODES = ["11", "15", "16", "17"];  // APP/SYSTEM/USER_CANCEL, USER_FALLBACK
+  var BIO_TYPE_LABEL = { 1: "Touch ID", 2: "Face ID", 3: "Parmak izi", 4: "Yüz tanıma" };
+  var bioInfo = null;                               // isAvailable() sonucu (önbellek)
+
+  function bioPlugin() {
+    if (!inCapacitor()) return null;
+    var C = window.Capacitor;
+    if (C.Plugins && C.Plugins.NativeBiometric) return C.Plugins.NativeBiometric;
+    return C.registerPlugin ? C.registerPlugin("NativeBiometric") : null;
+  }
+  function bioAvailable() {
+    var B = bioPlugin(); if (!B) return Promise.resolve(null);
+    if (bioInfo) return Promise.resolve(bioInfo);
+    return B.isAvailable({ useFallback: false })
+      .then(function (r) { bioInfo = r && r.isAvailable ? r : null; return bioInfo; })
+      .catch(function () { return null; });
+  }
+  function bioName() { return (bioInfo && BIO_TYPE_LABEL[bioInfo.biometryType]) || "Biyometrik doğrulama"; }
+  function bioCancelled(e) { return !!e && BIO_CANCEL_CODES.indexOf(String(e.code)) >= 0; }
+
+  // Giriş ekranı: hızlı giriş açıksa butonu göster; autoPrompt ise doğrudan sor.
+  function initBioLogin(autoPrompt) {
+    var btn = $("bioBtn"), off = $("bioOff");
+    var plate = localStorage.getItem(BIO_PLATE_KEY);
+    btn.classList.add("hidden"); off.classList.add("hidden");
+    if (!plate) return;
+    bioAvailable().then(function (info) {
+      if (!info) return;                             // donanım yok / kayıt silinmiş
+      $("bioLabel").textContent = bioName() + " ile giriş";
+      btn.classList.remove("hidden"); off.classList.remove("hidden");
+      if (autoPrompt && !$("loginView").classList.contains("hidden")) bioLogin();
+    });
+  }
+
+  function bioLogin() {
+    var B = bioPlugin(); if (!B) return;
+    B.getSecureCredentials({ server: BIO_SERVER, title: "FleetFlow'a giriş", subtitle: "Araca hızlı giriş",
+      negativeButtonText: "Şifreyle gir", reason: "Araca giriş yap" })
+      .then(function (c) {
+        if (!c || !c.username || !c.password) { disableBio(); return; }
+        $("plate").value = c.username;
+        $("password").value = c.password;
+        doLogin(true);
+      })
+      .catch(function (e) {
+        if (bioCancelled(e)) return;                 // sürücü vazgeçti: şifre formu açık kalır
+        disableBio();                                // anahtar geçersiz (ör. yeni parmak izi) → yeniden kurulmalı
+        $("loginErr").textContent = "Hızlı giriş kullanılamıyor — şifrenle gir, sonra yeniden aç.";
+      });
+  }
+
+  function offerBioEnroll(plate, password) {
+    if (localStorage.getItem(BIO_PLATE_KEY) === plate || localStorage.getItem(BIO_DECLINED_KEY) === plate) return;
+    bioAvailable().then(function (info) {
+      if (!info) return;
+      var sh = openSheet('<div class="badge">' + FINGERPRINT_SVG + "</div>"
+        + "<h3>" + esc(bioName()) + " ile hızlı giriş</h3>"
+        + "<p>Bir dahaki sefere şifre yazmadan " + esc(plate) + " aracına giriş yap. Şifren yalnızca bu telefonun güvenli kasasında saklanır.</p>"
+        + '<button id="bioEnable">Etkinleştir</button>'
+        + '<button class="ghost" id="bioLater" style="margin-top:10px">Şimdi değil</button>');
+      sh.el.querySelector("#bioLater").onclick = function () {
+        localStorage.setItem(BIO_DECLINED_KEY, plate);   // aynı plaka için tekrar sorma
+        password = null;                                 // kapanıştaki şifre referansını bırak
+        sh.close();
+      };
+      sh.el.querySelector("#bioEnable").onclick = function () {
+        bioPlugin().setCredentials({ username: plate, password: password, server: BIO_SERVER,
+          accessControl: BIO_ACCESS_CURRENT_SET, title: "Hızlı girişi etkinleştir", negativeButtonText: "Vazgeç" })
+          .then(function () {
+            localStorage.setItem(BIO_PLATE_KEY, plate);
+            localStorage.removeItem(BIO_DECLINED_KEY);
+            password = null;
+            sh.close(); toast(bioName() + " ile hızlı giriş açıldı");
+          })
+          .catch(function (e) { if (!bioCancelled(e)) toast("Hızlı giriş açılamadı"); });   // tekrar denenebilir
+      };
+    });
+  }
+
+  function disableBio() {
+    localStorage.removeItem(BIO_PLATE_KEY);
+    var B = bioPlugin();
+    if (B) B.deleteCredentials({ server: BIO_SERVER }).catch(function () { /* zaten yok */ });
+    $("bioBtn").classList.add("hidden"); $("bioOff").classList.add("hidden");
+  }
+
+  var FINGERPRINT_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2a.506.506 0 0 1 .2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67a.49.49 0 0 1-.44.28zM3.5 9.72a.499.499 0 0 1-.41-.79c.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25a.5.5 0 0 1-.12.7c-.23.16-.54.11-.7-.12a9.388 9.388 0 0 0-3.39-2.94c-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07a.47.47 0 0 1-.35-.15c-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1a7.297 7.297 0 0 1-2.17-5.22c0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29a11.14 11.14 0 0 1-.73-3.96c0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg>';
+
+  $("bioBtn").onclick = bioLogin;
+  $("bioOff").onclick = function () { disableBio(); toast("Hızlı giriş kapatıldı"); };
+
   // ── PWA service worker ────────────────────────────────────────────────────
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
@@ -1579,4 +1689,5 @@
   window.addEventListener("online", updateNetMetric);
   window.addEventListener("offline", updateNetMetric);
   resume();   // tüm modül değişkenleri atandıktan sonra (bkz. resume() açıklaması)
+  initBioLogin(true);   // giriş ekranı açıksa hızlı girişi bir kez otomatik sor
 })();
